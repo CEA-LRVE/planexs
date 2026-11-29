@@ -7,18 +7,17 @@ It may ask the study for a surrogate on demand, and it declares what it needs. T
 open. This layer is organized around the `analysis` kind of components: the contract that every
 analysis honours (`AbstractAnalysis`), the read-only state that it receives (`AnalysisState`),
 the way it obtains a surrogate (`SurrogateProvider`), what it returns (`AnalysisResult`), the
-registry (`analysisRegistry`) and the registration decorator (`registerAnalysis`). The analyses
-themselves arrive one task at a time in roadmap Phase 7.
-
-The rule of this layer: it may import `core`, `domain`, `encoding`, `surrogates` and `goals`
-(specification 5.1), and no higher one. In particular it does not import the policies, which
-sit above it: it has a state of its own, with what an analysis reads.
-
-Importing the package defines the `analysis` kind: that is what `analysisRegistry` is imported
-for below. A module that registers an analysis must be imported here, one line per module, or
-the analysis is silently unregistered (specification 5.12, 10.6).
+registry (`analysisRegistry`) and the registration decorator (`registerAnalysis`). The
+analyses themselves arrive one task at a time in roadmap Phase 7. The best point of an optimize
+goal is here, as `best_observed_v1` (`BestObserved`, with its settings in
+`BestObservedConfig`: the best completed trial by observed value) and `best_posterior_mean_v1`
+(`BestPosteriorMean`, with its settings in `BestPosteriorMeanConfig`: the point that the
+surrogate believes is best, among the observed points or those and a sample of candidates).
+They share the `BestPointResult` that they return, `ScalarObjective` (how the goal ranks
+points and which it admits), `RankedPoint` and `selectBestPoint` (the choice of the best, with
+ties and the empty answer).
 """
 
-from planexs.analyses import analysisRegistry
+from planexs.analyses import BestObserved, BestPosteriorMean, analysisRegistry
 
-__all__ = ["analysisRegistry"]
+__all__ = ["BestObserved", "BestPosteriorMean", "analysisRegistry"]
