@@ -1,13 +1,14 @@
 """Fakes shared by the tests of the optimizer contract: spaces, constraints, acquisitions,
 contexts, optimizers.
 
-A fake optimizer stands for a real one (roadmap tasks P5-12 to P5-14) that does not exist yet,
-so that the contract of the kind (registration, tags, the context, what `optimize` checks) is
-tested on its own. The space has a linear constraint, so that a point can be infeasible, and
-the acquisition is a real BoTorch `AcquisitionFunction` over a small model, as the contract
-says. The fake optimizer draws feasible candidates with the real feasible sampler and keeps the
-best ones by the acquisition, which uses everything the context holds. Kept in a module of its
-own and not in `conftest.py`, so that the test files can import what is not a fixture.
+A fake optimizer stands for a real one (roadmap tasks P5-12 to P5-14), so that the contract of
+the kind (registration, tags, the context, what `optimize` checks) is tested on its own, with
+a kind that starts empty and whatever the real optimizers do. The space has a linear
+constraint, so that a point can be infeasible, and the acquisition is a real BoTorch
+`AcquisitionFunction` over a small model, as the contract says. The fake optimizer draws
+feasible candidates with the real feasible sampler and keeps the best ones by the acquisition,
+which uses everything the context holds. Kept in a module of its own and not in `conftest.py`,
+so that the test files can import what is not a fixture.
 """
 
 from __future__ import annotations

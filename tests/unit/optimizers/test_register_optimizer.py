@@ -62,9 +62,10 @@ class TestWhatARegistrationStores:
     def test_the_entry_passes_the_rules_of_the_registry_contract(
         self, isolatedOptimizerKind: KindTable
     ) -> None:
-        # The registry contract test runs these rules over every entry of the real kind, and
-        # that kind has no entry until the first optimizer is registered (roadmap task P5-12):
-        # until then, an entry made by the decorator is held to them here (specification 6).
+        # The registry contract test runs these rules over every entry of the real kind. What
+        # is held to them here is an entry made by the decorator from a fake, so that the rules
+        # are checked on the mechanism and not only on the optimizers that happen to exist
+        # (specification 6).
         defineFake(
             "contract_v1",
             needs=frozenset({"acquisition:differentiable"}),

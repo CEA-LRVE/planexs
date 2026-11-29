@@ -11,7 +11,8 @@ that every optimizer honours (`AbstractOptimizer`), what it is given (`Optimizer
 the error for a context that does not fit or a result that breaks the contract
 (`OptimizerError`), the check of a set of points that both rely on (`checkedPoints`), the
 registry (`optimizerRegistry`) and the registration decorator (`registerOptimizer`). The
-optimizers themselves come with the tasks of roadmap Phase 5.
+optimizers themselves come with the tasks of roadmap Phase 5: the engine's gradient-based
+search on the relaxed encoding, `botorch_relaxed_v1` (`BotorchRelaxedOptimizer`), is the first.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.encoding` and
 `planexs.acquisition`, and no higher layer. Like `encoding`, it may import torch and BoTorch;
@@ -26,6 +27,6 @@ effect. A module that registers an optimizer must be imported here, one line per
 the optimizer is silently unregistered (specification 5.12, 10.6).
 """
 
-from planexs.optimizers import optimizerRegistry
+from planexs.optimizers import BotorchRelaxedOptimizer, optimizerRegistry
 
-__all__ = ["optimizerRegistry"]
+__all__ = ["BotorchRelaxedOptimizer", "optimizerRegistry"]

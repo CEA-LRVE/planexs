@@ -121,7 +121,7 @@ A wave is a set of cards whose needs (outside the ignored edges and the cards al
 | 9    | P5-03 | qlog_nei_v1 acquisition                                | S    | full  | done   |
 | 9    | P5-11 | Optimizer contract and registry                        | S    | full  | done   |
 | 9    | P7-02 | Best-point analyses                                    | S    | full  | done   |
-| 10   | P5-12 | botorch_relaxed_v1 optimizer                           | M    | full  | todo   |
+| 10   | P5-12 | botorch_relaxed_v1 optimizer                           | M    | full  | done   |
 | 10   | P6-02 | Composed policy configuration                          | S    | full  | todo   |
 | 11   | P5-13 | botorch_mixed_v1 optimizer                             | M    | full  | todo   |
 | 11   | P6-03 | Composed policy: design phase                          | S    | full  | todo   |
