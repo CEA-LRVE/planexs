@@ -9,9 +9,11 @@ acquisition honours (`AbstractAcquisitionBuilder`), what it is given
 decorator (`registerAcquisition`). The registered acquisitions come with the tasks of roadmap
 Phase 5: so far the Monte Carlo log noisy expected improvement, `qlog_nei_v1`
 (`QLogNEIBuilder`, with its settings in `QLogNEIConfig`), which handles noisy data, pending
-points, batches and the outcome constraints of the goal, and the analytic upper confidence
-bound, `ucb_v1` (`UCBBuilder`, with its settings in `UCBConfig`), which scores one point at a
-time, the multi-objective Monte Carlo log noisy expected hypervolume improvement,
+points, batches and the outcome constraints of the goal, the analytic log expected
+improvement, `log_ei_v1` (`LogEIBuilder`, with its settings in `LogEIConfig`), which scores one
+point at a time against an incumbent that a named rule chooses, the analytic upper confidence
+bound, `ucb_v1` (`UCBBuilder`, with its settings in `UCBConfig`), which also scores one point
+at a time, the multi-objective Monte Carlo log noisy expected hypervolume improvement,
 `qlog_nehvi_v1` (`QLogNEHVIBuilder`, with its settings in `QLogNEHVIConfig`, whose reference
 point of the hypervolume is either explicit, `ExplicitReferencePointConfig`, or read off the
 data by a named rule, `InferredReferencePointConfig`), and the negative integrated posterior
@@ -37,6 +39,8 @@ also share
 `baselinePoints` (the observed points of a model), `outcomeConstraintCallables` (the goal's
 constraints as BoTorch feasibility constraints), `outcomeSpreads` (the scale of each outcome)
 and `drawSeed` (a seed for a sampler, drawn from the generator of the build).
+The analytic expected improvement, which measures a candidate against the best value that was
+observed, reads those values, in their own units, with `observedOutcomes`.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.encoding`,
 `planexs.surrogates` and `planexs.goals`, and no higher layer. Like `encoding`, it may import
@@ -63,6 +67,7 @@ the multi-objective one as `exploration_exploitation_multi_v1` (P5-08), whose fr
 from planexs.acquisition import (
     ExplorationExploitationBuilder,
     ExplorationExploitationMultiBuilder,
+    LogEIBuilder,
     NegIntegratedVarianceBuilder,
     QLogNEHVIBuilder,
     QLogNEIBuilder,
@@ -74,6 +79,7 @@ from planexs.acquisition import (
 __all__ = [
     "ExplorationExploitationBuilder",
     "ExplorationExploitationMultiBuilder",
+    "LogEIBuilder",
     "NegIntegratedVarianceBuilder",
     "QLogNEHVIBuilder",
     "QLogNEIBuilder",
