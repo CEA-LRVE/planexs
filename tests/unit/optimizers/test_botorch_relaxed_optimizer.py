@@ -158,7 +158,7 @@ class TestRegistration:
         program = (
             "import planexs.optimizers\n"
             "from planexs.optimizers.optimizerRegistry import optimizerRegistry\n"
-            "print(optimizerRegistry().names())\n"
+            "print('botorch_relaxed_v1' in optimizerRegistry())\n"
         )
 
         result = subprocess.run(
@@ -166,7 +166,7 @@ class TestRegistration:
         )
 
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "['botorch_relaxed_v1']"
+        assert result.stdout.strip() == "True"
 
 
 class TestTheResultOnANonlinearConstraint:

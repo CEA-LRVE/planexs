@@ -21,7 +21,7 @@ from botorch.acquisition.acquisition import AcquisitionFunction
 from botorch.exceptions.warnings import InputDataWarning
 from botorch.models import SingleTaskGP
 from botorch.models.model import Model
-from botorch.optim.optimize import optimize_acqf
+from botorch.optim.optimize import optimize_acqf, optimize_acqf_mixed
 from torch import Tensor
 
 from planexs import (
@@ -40,12 +40,21 @@ from planexs.models.buildSurrogateModel import buildSurrogateModel
 from planexs.models.encodeTrials import encodeTrials
 from planexs.optimizers.OptimizerContext import OptimizerContext
 
-#: The module whose names a test patches to make the engine's search fail, as a solver that
-#: gives up would: the optimizer calls `optimize_acqf` through its own namespace.
-OPTIMIZER_MODULE = "planexs.optimizers.BotorchRelaxedOptimizer"
+#: The modules whose names a test patches. Each optimizer calls the engine's search through
+#: its own namespace, so that a search that fails, as a solver that gives up would, is made by
+#: replacing the function there; and what the two optimizers share, the draws of feasible
+#: points and the fallback, is in the module of their base class.
+RELAXED_MODULE = "planexs.optimizers.BotorchRelaxedOptimizer"
+MIXED_MODULE = "planexs.optimizers.BotorchMixedOptimizer"
+SHARED_MODULE = "planexs.optimizers.AbstractRelaxedOptimizer"
 
-#: The logger that the optimizer reports its fallback with.
-OPTIMIZER_LOGGER = "planexs.optimizers.BotorchRelaxedOptimizer"
+#: The engine's search as `botorch_relaxed_v1` calls it, and as `botorch_mixed_v1` calls it
+#: for a space with unordered choices.
+RELAXED_SEARCH = f"{RELAXED_MODULE}.optimize_acqf"
+MIXED_SEARCH = f"{MIXED_MODULE}.optimize_acqf_mixed"
+
+#: The logger that the optimizers report their fallback with.
+OPTIMIZER_LOGGER = SHARED_MODULE
 
 Parameterization = dict[str, float | int | str | bool]
 
@@ -164,21 +173,63 @@ class WeightedSum(AcquisitionFunction):
     """
 
     def __init__(self, weights: list[float]) -> None:
-        dtype = torchDtype(RuntimeConfig())
-        train_x = torch.rand(4, len(weights), dtype=dtype, generator=_fixed())
-        train_y = torch.rand(4, 1, dtype=dtype, generator=_fixed())
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", InputDataWarning)
-            model = SingleTaskGP(train_x, train_y)
-        model.eval()
-        super().__init__(model=model)
-        self.weights = torch.tensor(weights, dtype=dtype)
+        super().__init__(model=_unusedModel(len(weights)))
+        self.weights = torch.tensor(weights, dtype=torchDtype(RuntimeConfig()))
         self.calls = 0
 
     def forward(self, X: Tensor) -> Tensor:
         """The weighted sum of the coordinates of each candidate."""
         self.calls += 1
         return (X * self.weights).sum(dim=(-2, -1))
+
+
+class OneHotInteraction(AcquisitionFunction):
+    """A native acquisition whose best point cannot be found by relaxing an unordered choice.
+
+    The encoded point is the one-hot block of one unordered choice with `K` levels, in columns
+    `0` to `K - 1`, followed by one ordered column `u` in column `K`. The value of a point is
+    `sum_k z_k * (base_k + slope_k * u)`, with `z` the block. At a one-hot point it is the
+    value of the chosen level, a line in `u` that differs from a level to another, so the best
+    point is the best of the `K` ends of the lines. On the relaxed block, where every `z_k`
+    may be 1, the value is the sum of the lines: its best point sets the whole block to 1,
+    which says nothing of the best level, and rounding the block cannot find it.
+
+    Args:
+        base: The value of each level at `u = 0`.
+        slope: The slope in `u` of each level.
+    """
+
+    def __init__(self, base: list[float], slope: list[float]) -> None:
+        super().__init__(model=_unusedModel(len(base) + 1))
+        dtype = torchDtype(RuntimeConfig())
+        self.base = torch.tensor(base, dtype=dtype)
+        self.slope = torch.tensor(slope, dtype=dtype)
+        self.levels = len(base)
+
+    def forward(self, X: Tensor) -> Tensor:
+        """The sum, over the points of each candidate, of the value of the block and `u`."""
+        block = X[..., : self.levels]
+        u = X[..., self.levels].unsqueeze(-1)
+        return (block * (self.base + self.slope * u)).sum(dim=(-2, -1))
+
+
+def contextOf(
+    space: SearchSpace, acquisition: AcquisitionFunction, *, seed: int = 3
+) -> OptimizerContext:
+    """An optimizer context over `space` for a given acquisition.
+
+    Args:
+        space: The search space, with its constraints.
+        acquisition: The acquisition, over the encoded columns of the space.
+        seed: The seed of the generator of the context.
+    """
+    encoder = SearchSpaceEncoder(space)
+    return OptimizerContext(
+        acquisition=acquisition,
+        encoder=encoder,
+        constraints=EncodedConstraints(space, encoder),
+        generator=torchGenerator(seed, RuntimeConfig()),
+    )
 
 
 def weightedContext(
@@ -192,13 +243,21 @@ def weightedContext(
         weights: One weight per encoded column.
         seed: The seed of the generator of the context.
     """
-    encoder = SearchSpaceEncoder(space)
-    return OptimizerContext(
-        acquisition=WeightedSum(weights),
-        encoder=encoder,
-        constraints=EncodedConstraints(space, encoder),
-        generator=torchGenerator(seed, RuntimeConfig()),
-    )
+    return contextOf(space, WeightedSum(weights), seed=seed)
+
+
+def _unusedModel(n_columns: int) -> SingleTaskGP:
+    """A small model over `n_columns` columns, which a native acquisition needs to be built
+    and which a toy acquisition never asks anything of.
+    """
+    dtype = torchDtype(RuntimeConfig())
+    train_x = torch.rand(4, n_columns, dtype=dtype, generator=_fixed())
+    train_y = torch.rand(4, 1, dtype=dtype, generator=_fixed())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", InputDataWarning)
+        model = SingleTaskGP(train_x, train_y)
+    model.eval()
+    return model
 
 
 def _fixed() -> torch.Generator:
@@ -237,38 +296,48 @@ def spyOn(target: Any, name: str, record: list[Any]) -> None:
     setattr(target, name, spy)
 
 
-def recordSearches(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+def recordSearches(
+    monkeypatch: pytest.MonkeyPatch, target: str = RELAXED_SEARCH
+) -> list[dict[str, Any]]:
     """Makes the optimizer's calls of the engine's search visible, and leaves them as they are.
 
     Args:
         monkeypatch: The fixture of the test, which puts the real function back afterwards.
+        target: The function to record, as a dotted path: `RELAXED_SEARCH` or `MIXED_SEARCH`
+            for the calls of an optimizer that has them, and the path of `optimize_acqf` in the
+            module of the mixed optimizer for the calls that it makes for a space without
+            unordered choices.
 
     Returns:
         The list that the keyword arguments of each call are appended to.
     """
     calls: list[dict[str, Any]] = []
+    real = optimize_acqf_mixed if target.endswith("optimize_acqf_mixed") else optimize_acqf
 
-    def search(**kwargs: Any) -> tuple[Tensor, Tensor]:
+    def search(**kwargs: Any) -> tuple[Tensor, Tensor | None]:
         calls.append(kwargs)
-        return optimize_acqf(**kwargs)
+        return real(**kwargs)
 
-    monkeypatch.setattr(f"{OPTIMIZER_MODULE}.optimize_acqf", search)
+    monkeypatch.setattr(target, search)
     return calls
 
 
-def failSearches(monkeypatch: pytest.MonkeyPatch, relaxed: list[float]) -> None:
+def failSearches(
+    monkeypatch: pytest.MonkeyPatch, relaxed: list[float], target: str = RELAXED_SEARCH
+) -> None:
     """Makes the engine's search end at `relaxed` every time, as a solver that gives up would.
 
     Args:
         monkeypatch: The fixture of the test, which puts the real function back afterwards.
         relaxed: The relaxed point that every search returns, one number per encoded column.
+        target: The function to replace, as for `recordSearches`.
     """
 
     def search(**kwargs: Any) -> tuple[Tensor, Tensor]:
         dtype = kwargs["bounds"].dtype
         return torch.tensor([relaxed], dtype=dtype), torch.zeros(1, dtype=dtype)
 
-    monkeypatch.setattr(f"{OPTIMIZER_MODULE}.optimize_acqf", search)
+    monkeypatch.setattr(target, search)
 
 
 def recordPools(monkeypatch: pytest.MonkeyPatch) -> list[tuple[dict[str, Any], Tensor]]:
@@ -288,5 +357,5 @@ def recordPools(monkeypatch: pytest.MonkeyPatch) -> list[tuple[dict[str, Any], T
         draws.append(({"n": n, **kwargs}, points))
         return points
 
-    monkeypatch.setattr(f"{OPTIMIZER_MODULE}.sampleFeasibleEncoded", sample)
+    monkeypatch.setattr(f"{SHARED_MODULE}.sampleFeasibleEncoded", sample)
     return draws
