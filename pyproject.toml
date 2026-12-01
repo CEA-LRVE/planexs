@@ -24,7 +24,10 @@ classifiers = [
 # mysterious `ImportError` two layers down.
 dependencies = [
     "ax-platform>=1.2,<2.0",
-    "botorch>=0.16,<1.0",
+    # 0.17 is the first release with the active-learning acquisitions that the `acquisition`
+    # layer registers (roadmap task P5-10: expected predictive information gain and the two
+    # that build on it); its `botorch_community` package ships in the same wheel.
+    "botorch>=0.17,<1.0",
     "gpytorch>=1.14,<2.0",
     "torch>=2.4",
     "pydantic>=2.9,<3.0",
@@ -133,7 +136,7 @@ packages = ["planexs"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["ax.*", "botorch.*", "gpytorch.*", "torch.*"]
+module = ["ax.*", "botorch.*", "botorch_community.*", "gpytorch.*", "torch.*"]
 ignore_missing_imports = true
 
 # numpy's own type stubs use Python 3.12 syntax (`type` statements), which mypy rejects while

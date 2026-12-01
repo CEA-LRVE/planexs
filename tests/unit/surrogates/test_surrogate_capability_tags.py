@@ -1,9 +1,11 @@
-"""Unit tests for the capability tags of the surrogate layer (roadmap tasks P3-07 and P3-16,
-specification 5.12).
+"""Unit tests for the capability tags of the surrogate layer (roadmap tasks P3-07, P3-16 and
+P5-10, specification 5.12).
 
 The layer introduces seven tags, and registers them next to its kind, and the classifier of
-P3-16 brings an eighth, the link that reads its outcomes. They are what a surrogate passes as
-`needs` and `supports`, and what acquisitions and analyses will need from one.
+P3-16 brings an eighth, the link that reads its outcomes. The active-learning acquisitions of
+P5-10 need a ninth, the posterior of a fully Bayesian model, which no surrogate supports yet.
+They are what a surrogate passes as `needs` and `supports`, and what acquisitions and
+analyses will need from one.
 """
 
 from __future__ import annotations
@@ -17,10 +19,11 @@ from planexs.core.KindTable import KindTable
 from planexs.core.RegistryError import RegistryError
 from planexs.surrogates.surrogateRegistry import surrogateRegistry
 
-#: The tags of roadmap tasks P3-07 and P3-16, by group.
+#: The tags of roadmap tasks P3-07, P3-16 and P5-10, by group.
 TAGS = {
     "posterior": [
         "posterior:gaussian",
+        "posterior:gaussian_mixture",
         "posterior:latent_gaussian",
         "posterior:marginal_normal",
     ],

@@ -59,7 +59,7 @@ packages = ["api", "backends", "models", "analysis"]
 # Where third-party libraries may be imported (specification 1.4, 5.1, 10.5).
 # ---------------------------------------------------------------------------------------------
 [[library_rules]]
-libraries = ["ax", "torch", "botorch", "gpytorch"]
+libraries = ["ax", "torch", "botorch", "botorch_community", "gpytorch"]
 forbidden_in = ["core", "domain"]
 reason = "core and domain import no machine-learning library (specification 5.1, 10.5)"
 

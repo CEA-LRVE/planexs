@@ -2488,7 +2488,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "ax-platform", specifier = ">=1.2,<2.0" },
-    { name = "botorch", specifier = ">=0.16,<1.0" },
+    { name = "botorch", specifier = ">=0.17,<1.0" },
     { name = "gpytorch", specifier = ">=1.14,<2.0" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5" },

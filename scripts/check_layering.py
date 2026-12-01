@@ -24,8 +24,9 @@ What it checks
       `from planexs import BayesianOptimizer` inside a layer loads the whole library. Naming
       a layer, as in `from planexs import core`, is not that.
     * **Libraries.** The `[[library_rules]]` say where a third-party library may be
-      imported: `ax`, `torch`, `botorch` and `gpytorch` never in `core` and `domain` (so
-      those layers run without any engine installed), and `ax` only in `adapters` (and in
+      imported: `ax`, `torch`, `botorch` (with `botorch_community`, the package of community
+      contributions that ships in the same wheel) and `gpytorch` never in `core` and `domain`
+      (so those layers run without any engine installed), and `ax` only in `adapters` (and in
       the legacy `backends` until it is deleted).
 
 What counts as an import

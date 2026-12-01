@@ -23,6 +23,9 @@ _CAPABILITY_TAGS = {
     "and the outcomes are read from it through a link.",
     "posterior:marginal_normal": "The posterior at each point has a normal marginal, with a "
     "mean and a standard deviation.",
+    "posterior:gaussian_mixture": "The posterior at any set of points is an equally weighted "
+    "mixture of Gaussians, one for each sample of the hyperparameters of the model (a fully "
+    "Bayesian model), so it is not itself Gaussian.",
     "outputs:single": "The surrogate can model a problem with a single outcome.",
     "outputs:multi": "The surrogate can model a problem with several outcomes.",
     "noise:known": "The surrogate can use the observation noise that the caller reports.",

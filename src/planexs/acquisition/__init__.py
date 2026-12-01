@@ -30,7 +30,23 @@ reads its reference point from the same two forms as `qlog_nehvi_v1`), and the s
 level of a level-set goal, `straddle_v1` (`StraddleBuilder`, with its settings in
 `StraddleConfig`, which builds the native `StraddleFunction`, an analytic function that scores
 one point at a time; the goal is read by `requireLevelSetGoal`, and the surrogate converts the
-level to its latent space). The acquisitions that score the value of one objective share
+level to its latent space), and the seven active-learning acquisitions of the engine, all of
+them for an explore goal with a fully Bayesian model (`posterior:gaussian_mixture`) of a
+single outcome and none of them with a direction: Bayesian active learning by disagreement,
+`bald_v1` (`BaldBuilder`, with its settings in `BaldConfig`), the predictive variance
+`bayesian_variance_reduction_v1` (`BayesianVarianceReductionBuilder`), the disagreement
+between the means of the samples, `bayesian_query_by_committee_v1`
+(`BayesianQueryByCommitteeBuilder`, one point at a time), the statistical distance variant,
+`statistical_distance_active_learning_v1` (`StatisticalDistanceActiveLearningBuilder`, with its
+metric in `StatisticalDistanceActiveLearningConfig`) and the three that measure over a test
+set of the search space, `expected_predictive_information_gain_v1`
+(`ExpectedPredictiveInformationGainBuilder`), `conditional_hyperparameter_information_gain_v1`
+(`ConditionalHyperparameterInformationGainBuilder`) and
+`hyperparameter_informed_predictive_exploration_v1`
+(`HyperparameterInformedPredictiveExplorationBuilder`); they share `fullyBayesianExploreModel`
+(the checks of the explore goal and of the model), `seededSampler` (a Monte Carlo sampler
+seeded from the generator of the build) and `drawTestPoints` (the test set). The
+acquisitions that score the value of one objective share
 `requireOptimizeGoalConfig` (the optimize goal of a build context) and `objectiveWeights` (the
 goal's scalar objective as a weight for each output of the model); the one for a Pareto problem
 reads the objectives apart instead (`selectParetoObjectives`, `ParetoObjectives`) and resolves
@@ -65,24 +81,38 @@ the multi-objective one as `exploration_exploitation_multi_v1` (P5-08), whose fr
 """
 
 from planexs.acquisition import (
+    BaldBuilder,
+    BayesianQueryByCommitteeBuilder,
+    BayesianVarianceReductionBuilder,
+    ConditionalHyperparameterInformationGainBuilder,
+    ExpectedPredictiveInformationGainBuilder,
     ExplorationExploitationBuilder,
     ExplorationExploitationMultiBuilder,
+    HyperparameterInformedPredictiveExplorationBuilder,
     LogEIBuilder,
     NegIntegratedVarianceBuilder,
     QLogNEHVIBuilder,
     QLogNEIBuilder,
+    StatisticalDistanceActiveLearningBuilder,
     StraddleBuilder,
     UCBBuilder,
     acquisitionRegistry,
 )
 
 __all__ = [
+    "BaldBuilder",
+    "BayesianQueryByCommitteeBuilder",
+    "BayesianVarianceReductionBuilder",
+    "ConditionalHyperparameterInformationGainBuilder",
+    "ExpectedPredictiveInformationGainBuilder",
     "ExplorationExploitationBuilder",
     "ExplorationExploitationMultiBuilder",
+    "HyperparameterInformedPredictiveExplorationBuilder",
     "LogEIBuilder",
     "NegIntegratedVarianceBuilder",
     "QLogNEHVIBuilder",
     "QLogNEIBuilder",
+    "StatisticalDistanceActiveLearningBuilder",
     "StraddleBuilder",
     "UCBBuilder",
     "acquisitionRegistry",
