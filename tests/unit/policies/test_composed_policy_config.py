@@ -167,8 +167,7 @@ class TestNestedResolutionToConcreteEntries:
 
     def test_the_example_of_the_specification_resolves(self, kinds: KindTable) -> None:
         # Specification 9.2: a boundary between two phases from binary labels. The optimizer is
-        # the one the specification names, which a fake stands in for until P5-12.
-        defineFakeOptimizer("botorch_mixed_v1")
+        # the one the specification names, `botorch_mixed_v1`, registered by P5-13.
         text = """
         type: composed_v1
         design: {type: sobol_v1, n_points: 12}
