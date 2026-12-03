@@ -16,8 +16,19 @@ surrogate believes is best, among the observed points or those and a sample of c
 They share the `BestPointResult` that they return, `ScalarObjective` (how the goal ranks
 points and which it admits), `RankedPoint` and `selectBestPoint` (the choice of the best, with
 ties and the empty answer).
+The answer to a level-set goal is `level_set_estimate_v1` (`LevelSetEstimate`, with its
+settings in `LevelSetEstimateConfig`): the candidate points of the search space classified as
+above, below or uncertain by a posterior band, and the points nearest to the level. It returns
+a `LevelSetEstimateResult` of `LevelSetPoint`s, whose labels follow one rule, `levelSetLabel`.
+The analyses that evaluate the model on a sample share `sampleCandidateParameterizations`, and
+those that group or compare parameterizations share `parameterizationKey`.
 """
 
-from planexs.analyses import BestObserved, BestPosteriorMean, analysisRegistry
+from planexs.analyses import (
+    BestObserved,
+    BestPosteriorMean,
+    LevelSetEstimate,
+    analysisRegistry,
+)
 
-__all__ = ["BestObserved", "BestPosteriorMean", "analysisRegistry"]
+__all__ = ["BestObserved", "BestPosteriorMean", "LevelSetEstimate", "analysisRegistry"]

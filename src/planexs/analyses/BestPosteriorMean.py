@@ -4,30 +4,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-import numpy as np
-from botorch.exceptions.errors import InfeasibilityError
-
 from planexs.analyses.AbstractAnalysis import AbstractAnalysis
 from planexs.analyses.AnalysisState import AnalysisState
 from planexs.analyses.BestPointResult import BestPointResult
 from planexs.analyses.BestPosteriorMeanConfig import BestPosteriorMeanConfig
+from planexs.analyses.parameterizationKey import parameterizationKey
 from planexs.analyses.RankedPoint import RankedPoint
 from planexs.analyses.registerAnalysis import registerAnalysis
+from planexs.analyses.sampleCandidateParameterizations import sampleCandidateParameterizations
 from planexs.analyses.ScalarObjective import ScalarObjective
 from planexs.analyses.selectBestPoint import selectBestPoint
 from planexs.analyses.SurrogateProvider import SurrogateProvider
-from planexs.core.ConfigError import ConfigError
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
-from planexs.encoding.EncodedConstraints import EncodedConstraints
 from planexs.encoding.ParameterEncoding import LevelValue
-from planexs.encoding.sampleFeasibleEncoded import sampleFeasibleEncoded
 from planexs.surrogates.Surrogate import Surrogate
-
-#: The key of a parameterization: its items sorted by name, so that two mappings with the same
-#: values in another order are the same key. Names are unique, so sorting never compares
-#: values.
-_Key = tuple[tuple[str, LevelValue], ...]
 
 
 @registerAnalysis(
@@ -115,11 +106,11 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
             groups = _groupByParameterization(completed)
             candidates = [parameters for parameters, _ in groups]
             if self.config.candidates == "observed_and_sample":
-                seen = {_keyOf(parameters) for parameters in candidates}
+                seen = {parameterizationKey(parameters) for parameters in candidates}
                 candidates.extend(
                     parameters
                     for parameters in self._sampleParameterizations(state, surrogate)
-                    if _keyOf(parameters) not in seen
+                    if parameterizationKey(parameters) not in seen
                 )
             points = _rankedPoints(surrogate, candidates, [ids for _, ids in groups])
         return selectBestPoint(
@@ -135,11 +126,9 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
     ) -> list[dict[str, LevelValue]]:
         """Draws the candidate sample: feasible points of the search space, never evaluated.
 
-        The points are drawn by the sampler that the designs use, inside the constraints of
-        the search space, on the encoding of the surrogate (so that what is decoded here is
-        what the surrogate encodes again), with a seed that comes from the random sources of
-        the state. The sampling settings of the configuration are those the constraints are
-        built with, which is where the sampler reads them from, as for the designs.
+        See `sampleCandidateParameterizations`, which the analyses that evaluate the model on
+        a sample share: the points come from the random sources of the state, inside the
+        constraints, on the encoding of the surrogate.
 
         Args:
             state: The state, which gives the random stream of this analysis.
@@ -150,47 +139,20 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
             fewer: the sampler repeats what it found).
 
         Raises:
-            ConfigError: if the constraints leave no feasible point to draw. The sampler
-                reports that in two ways, a `RuntimeError` when its rounds find nothing and
-                the engine's `InfeasibilityError` when the linear constraints are an empty
-                polytope, and both are turned into this error, which names the analysis.
+            ConfigError: if the constraints leave no feasible point to draw. The message names
+                the analysis.
         """
-        encoder = surrogate.encoder
-        generator = state.generatorFor(f"analysis.{self.config.type}")
-        seed = int(generator.integers(np.iinfo(np.int32).max))
-        constraints = EncodedConstraints(
-            surrogate.problem.search_space, encoder, self.config.sampling
+        return sampleCandidateParameterizations(
+            state,
+            surrogate,
+            count=self.config.n_candidates,
+            sampling=self.config.sampling,
+            component=self.label,
+            path=f"analysis.{self.config.type}",
+            field_path="candidates",
+            suggestion="use candidates 'observed', or check that the constraints of the "
+            "search space leave a feasible region",
         )
-        try:
-            encoded = sampleFeasibleEncoded(
-                encoder,
-                constraints,
-                self.config.n_candidates,
-                seed=seed,
-                snap=True,
-            )
-        except (RuntimeError, InfeasibilityError) as error:
-            raise ConfigError(
-                f"The {self.label} could not draw a candidate point inside the constraints of "
-                f"the search space: {error}",
-                component=self.label,
-                field_path="candidates",
-                suggestion="use candidates 'observed', or check that the constraints of the "
-                "search space leave a feasible region",
-            ) from error
-        return [encoder.decode(row) for row in encoded]
-
-
-def _keyOf(parameters: Mapping[str, LevelValue]) -> _Key:
-    """The key of a parameterization, the same for equal mappings whatever their order.
-
-    Args:
-        parameters: A parameterization.
-
-    Returns:
-        Its items, sorted by name.
-    """
-    return tuple(sorted(parameters.items()))
 
 
 def _groupByParameterization(
@@ -205,9 +167,13 @@ def _groupByParameterization(
         One entry per distinct parameterization, in the order of its first trial: the
         parameterization and the identifiers of every trial that evaluated it.
     """
-    groups: dict[_Key, tuple[Mapping[str, LevelValue], list[int]]] = {}
+    groups: dict[
+        tuple[tuple[str, LevelValue], ...], tuple[Mapping[str, LevelValue], list[int]]
+    ] = {}
     for trial in trials:
-        _, ids = groups.setdefault(_keyOf(trial.parameters), (trial.parameters, []))
+        _, ids = groups.setdefault(
+            parameterizationKey(trial.parameters), (trial.parameters, [])
+        )
         ids.append(trial.id)
     return [(parameters, tuple(ids)) for parameters, ids in groups.values()]
 
