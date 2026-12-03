@@ -31,9 +31,12 @@ from planexs.core.toResolvedConfig import toResolvedConfig
 from planexs.core.validateConfig import validateConfig
 from planexs.designs.designRegistry import designRegistry
 from planexs.domain.TrialState import TrialState
+from planexs.encoding.EncoderConfig import EncoderConfig
+from planexs.encoding.FeasibleSamplingConfig import FeasibleSamplingConfig
 from planexs.optimizers.optimizerRegistry import optimizerRegistry
 from planexs.policies.ComposedPolicyConfig import ComposedPolicyConfig
 from planexs.policies.DuplicateRuleConfig import DuplicateRuleConfig
+from planexs.policies.RandomPolicyConfig import RandomPolicyConfig
 from planexs.surrogates.surrogateRegistry import surrogateRegistry
 
 FIELDS = ["type", "design", "surrogate", "acquisition", "acquisition_optimizer"]
@@ -317,6 +320,8 @@ class TestTheResolvedDictionaryIsWrittenOutInFull:
             "acquisition_optimizer",
             "model_phase_start",
             "duplicates",
+            "encoder",
+            "sampling",
         }
 
     def test_every_default_that_the_caller_left_out_is_written_down(
@@ -326,8 +331,11 @@ class TestTheResolvedDictionaryIsWrittenOutInFull:
 
         assert resolved["model_phase_start"] == 12
         assert resolved["duplicates"] == {
-            "avoid_states": ["pending", "completed", "failed", "abandoned"]
+            "avoid_states": ["pending", "completed", "failed", "abandoned"],
+            "max_redraws": 10,
         }
+        assert resolved["encoder"] == toResolvedConfig(EncoderConfig())
+        assert resolved["sampling"] == toResolvedConfig(FeasibleSamplingConfig())
         assert resolved["acquisition"] == {"type": "ucb_v1", "beta": 1.96}
         assert resolved["acquisition_optimizer"] == {"type": "fake_search_v1", "restarts": 3}
         assert resolved["design"]["type"] == "sobol_v1"
@@ -373,7 +381,7 @@ class TestTheResolvedDictionaryIsWrittenOutInFull:
 
         assert resolved["acquisition"]["beta"] == 3.0
         assert resolved["model_phase_start"] == 5
-        assert resolved["duplicates"] == {"avoid_states": ["pending"]}
+        assert resolved["duplicates"] == {"avoid_states": ["pending"], "max_redraws": 10}
 
     def test_the_dictionary_survives_json_unchanged(self, kinds: KindTable) -> None:
         resolved = toResolvedConfig(build())
@@ -583,6 +591,32 @@ class TestTheDuplicateRuleInThePolicy:
         )
 
 
+class TestTheEncoderAndSamplingSettings:
+    """They are written out in the resolved configuration and reach the policy's parts."""
+
+    def test_by_default_they_are_the_defaults_of_their_schemas(self, kinds: KindTable) -> None:
+        config = build()
+
+        assert config.encoder == EncoderConfig()
+        assert config.sampling == FeasibleSamplingConfig()
+
+    def test_a_mapping_sets_them(self, kinds: KindTable) -> None:
+        config = build(mapping(sampling={"max_rounds": 3}, encoder={"max_ordinal_columns": 4}))
+
+        assert config.sampling.max_rounds == 3
+        assert config.encoder.max_ordinal_columns == 4
+
+    def test_a_mistake_in_them_is_reported_at_their_path(self, kinds: KindTable) -> None:
+        assert refusal(mapping(sampling={"max_rounds": 0})).field_path == "sampling.max_rounds"
+        assert refusal(mapping(encoder={"nonsense": 1})).field_path == "encoder.nonsense"
+
+    def test_they_survive_json(self, kinds: KindTable) -> None:
+        config = build(mapping(sampling={"max_rounds": 3}))
+        resolved = toResolvedConfig(config)
+
+        assert validateConfig(ComposedPolicyConfig, json.loads(json.dumps(resolved))) == config
+
+
 class TestTheSchemaItself:
     """The schema follows the rules of every configuration (specification 10.8)."""
 
@@ -612,13 +646,17 @@ class TestTheSchemaItself:
             "acquisition_optimizer": "acquisition_optimizer",
         }
 
-    def test_the_schema_has_no_encoder_or_sampling_settings(self) -> None:
-        # The composed policy gets those from its study; only a policy that runs on its own
-        # holds them (`RandomPolicyConfig`).
-        assert "encoder" not in ComposedPolicyConfig.model_fields
-        assert "sampling" not in ComposedPolicyConfig.model_fields
+    def test_the_encoder_and_sampling_settings_are_held_with_their_own_defaults(self) -> None:
+        # The policy builds its encoder and its constraints from them, as `RandomPolicyConfig`
+        # does (roadmap task P6-03): no other part of a study says where they live.
+        assert ComposedPolicyConfig.model_fields["encoder"].annotation is EncoderConfig
+        assert (
+            ComposedPolicyConfig.model_fields["sampling"].annotation is FeasibleSamplingConfig
+        )
+        assert RandomPolicyConfig.model_fields["encoder"].annotation is EncoderConfig
+        assert RandomPolicyConfig.model_fields["sampling"].annotation is FeasibleSamplingConfig
 
-    def test_the_schema_holds_no_policy_value_beyond_the_two_rules(self) -> None:
+    def test_the_schema_holds_no_policy_value_beyond_the_documented_ones(self) -> None:
         assert set(ComposedPolicyConfig.model_fields) == {
             "type",
             "design",
@@ -627,4 +665,6 @@ class TestTheSchemaItself:
             "acquisition_optimizer",
             "model_phase_start",
             "duplicates",
+            "encoder",
+            "sampling",
         }

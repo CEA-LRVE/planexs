@@ -1,4 +1,4 @@
-"""Fakes for the tests of the configuration of the composed policy (roadmap task P6-02).
+"""Fakes for the tests of the composed policy (roadmap tasks P6-02 and P6-03).
 
 The composed policy nests a component of four kinds. Three of them have real components to
 resolve to (the designs, the surrogates and the acquisitions of the earlier phases), and the
@@ -13,17 +13,34 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Literal
 
+import torch
 from pydantic import Field, create_model
 from torch import Tensor
 
+from planexs import (
+    Categorical,
+    Integer,
+    LinearConstraint,
+    NonlinearConstraint,
+    Real,
+    SearchSpace,
+)
 from planexs.core.ComponentConfig import ComponentConfig
+from planexs.core.RngTree import RngTree
 from planexs.designs.AbstractDesign import AbstractDesign
 from planexs.designs.DesignContext import DesignContext
 from planexs.designs.registerDesign import registerDesign
+from planexs.domain.Observation import Observation
+from planexs.domain.Outcome import Outcome
+from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
+from planexs.domain.TrialState import TrialState
+from planexs.goals.ExploreGoal import ExploreGoal
+from planexs.goals.ExploreGoalConfig import ExploreGoalConfig
 from planexs.optimizers.AbstractOptimizer import AbstractOptimizer
 from planexs.optimizers.OptimizerContext import OptimizerContext
 from planexs.optimizers.registerOptimizer import registerOptimizer
+from planexs.policies.StudyStateView import StudyStateView
 
 
 def _config(name: str, **fields: tuple[type, Any]) -> type[ComponentConfig]:
@@ -143,3 +160,151 @@ def defineDesignWithLooseCount(
             raise AssertionError("the configuration tests never draw")
 
     return Loose
+
+
+# --------------------------------------------------------------------------------------------
+# Problems, views and trials for the design phase
+# --------------------------------------------------------------------------------------------
+
+
+def problemOver(space: SearchSpace) -> Problem:
+    """A problem over `space` with one continuous outcome, `yield`."""
+    return Problem(search_space=space, outcomes=[Outcome(name="yield", type="continuous")])
+
+
+def constrainedProblem() -> Problem:
+    """A mixed space with a linear and a nonlinear constraint: `x + y <= 12`, `x * y >= 4`.
+
+    Two reals, an integer on a grid and an unordered categorical, so that snapping, one-hot
+    columns and both kinds of constraint are exercised.
+    """
+    return problemOver(
+        SearchSpace(
+            [
+                Real("x", 0.0, 10.0),
+                Real("y", 0.0, 10.0),
+                Integer("n", 1, 9),
+                Categorical("kind", ["a", "b", "c"]),
+            ],
+            [
+                LinearConstraint({"x": 1.0, "y": 1.0}, 12.0, "<="),
+                NonlinearConstraint("x * y", ">=", 4.0),
+            ],
+        )
+    )
+
+
+def finiteProblem(levels: int = 3) -> Problem:
+    """One categorical parameter, `kind`, with `levels` levels: the whole space is `levels`
+    points, so two draws can land on the same one.
+    """
+    names = [chr(ord("a") + index) for index in range(levels)]
+    return problemOver(SearchSpace([Categorical("kind", names)]))
+
+
+def tinyRegionProblem() -> Problem:
+    """Two reals in `[0, 1]` whose feasible region is a quarter disc of about 0.8% of the
+    space: `x0 ** 2 + x1 ** 2 <= 0.01`.
+    """
+    return problemOver(
+        SearchSpace(
+            [Real("x0", 0.0, 1.0), Real("x1", 0.0, 1.0)],
+            [NonlinearConstraint("x0 ** 2 + x1 ** 2", "<=", 0.01)],
+        )
+    )
+
+
+def goal() -> ExploreGoal:
+    """A goal the design phase never reads."""
+    return ExploreGoal.fromConfig(ExploreGoalConfig())
+
+
+def viewOf(
+    problem: Problem,
+    trials: list[Trial] | None = None,
+    *,
+    ask_index: int = 0,
+    seed: int = 7,
+    history_version: int = 0,
+) -> StudyStateView:
+    """A study-state view over `problem`."""
+    return StudyStateView(
+        problem=problem,
+        goal=goal(),
+        trials=[] if trials is None else trials,
+        history_version=history_version,
+        ask_index=ask_index,
+        random_sources=RngTree(seed),
+    )
+
+
+def trialIn(
+    state: TrialState, trial_id: int, level: str | None = None, **parameters: Any
+) -> Trial:
+    """A trial in `state` with the given parameterization (`level` is the `kind` of a finite
+    problem), and what the state needs: an observation, or a reason.
+    """
+    values: dict[str, Any] = dict(parameters)
+    if level is not None:
+        values["kind"] = level
+    if state is TrialState.completed:
+        return Trial(
+            id=trial_id,
+            parameters=values,
+            state=state,
+            observation=Observation(values={"yield": float(trial_id)}),
+        )
+    if state is TrialState.failed:
+        return Trial(id=trial_id, parameters=values, state=state, reason="it broke")
+    return Trial(id=trial_id, parameters=values, state=state)
+
+
+def levelsOf(suggestions: Sequence[Any]) -> list[str]:
+    """The level of the categorical parameter `kind` of each suggestion."""
+    return [str(suggestion.parameters["kind"]) for suggestion in suggestions]
+
+
+# --------------------------------------------------------------------------------------------
+# A design registered by the test: it records what the policy asks of it
+# --------------------------------------------------------------------------------------------
+
+#: What the recording design was asked, one entry per call: the number of points, the initial
+#: seed of the generator, and the context.
+CALLS: list[tuple[int, int, DesignContext]] = []
+
+
+class PlugDesignConfig(ComponentConfig):
+    """The configuration of the design that the tests register."""
+
+    type: Literal["plug_design_v1"] = Field(default="plug_design_v1", description="The name.")
+    n_points: int = Field(default=2, ge=1, description="The size of the design, in points.")
+
+
+class PlugDesign(AbstractDesign[PlugDesignConfig]):
+    """A design that stands for a plugin's: random points, and a record of its calls."""
+
+    def pointsNeeded(self, trials: Sequence[Trial]) -> int:
+        """The size of the design."""
+        return self.config.n_points
+
+    def drawPoints(self, context: DesignContext, n: int) -> Tensor:
+        """`n` uniform points of the unit cube, recording the call."""
+        CALLS.append((n, context.generator.initial_seed(), context))
+        return torch.rand(
+            n,
+            context.encoder.n_columns,
+            generator=context.generator,
+            dtype=context.encoder.dtype,
+            device=context.generator.device,
+        )
+
+
+def definePlugDesign() -> type[PlugDesign]:
+    """Registers `plug_design_v1` in the kind that is current, and starts an empty record."""
+    CALLS.clear()
+    registerDesign(
+        "plug_design_v1",
+        config=PlugDesignConfig,
+        description="A design that records what it is asked, for tests.",
+    )(PlugDesign)
+    return PlugDesign

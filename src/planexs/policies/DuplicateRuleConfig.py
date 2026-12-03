@@ -28,11 +28,19 @@ class DuplicateRuleConfig(BaseModel):
     is not in any registry, because one rule with one meaning is not a seam (specification
     3.10), like `FeasibleSamplingConfig`. A policy holds it under the name `duplicates`, and
     it is frozen: a value that has been checked does not change afterwards. The composed
-    policy applies it (roadmap tasks P6-03 and P6-04); this class only says what it is.
+    policy applies it in its design phase (roadmap task P6-03), and says in its own words, in
+    the model phase (P6-04), whether it applies there too.
+
+    When a draw lands on a duplicate the policy draws again, from a new stream, for the
+    points that are still missing, up to `max_redraws` times, and raises an error if the draws
+    run out before the batch is complete: it never returns a repeated point or fewer points
+    than it was asked for.
 
     Attributes:
         avoid_states: The states of the earlier trials whose parameterizations a suggestion
             must not repeat, without repeats in the list and in the order of the lifecycle.
+        max_redraws: How many times the policy draws again to replace the points that repeat
+            one of those trials.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -59,6 +67,31 @@ class DuplicateRuleConfig(BaseModel):
             "told that a trial failed or was abandoned expects not to be asked for again. "
             "For a noisy outcome, where replicates are wanted, leave 'completed' out: "
             "['pending', 'failed', 'abandoned']."
+        ),
+    )
+
+    max_redraws: int = Field(
+        default=10,
+        ge=0,
+        strict=True,
+        description=(
+            "How many times the policy draws again, from a new stream of the design, to "
+            "replace points that repeat the parameterization of a trial in one of "
+            "'avoid_states' or, when 'pending' is among them, of another point of the same "
+            "batch, a count of draws. Each draw asks for as many points as are still "
+            "missing. In a space with continuous parameters no two draws coincide and this "
+            "is never used; in a finite one (categorical parameters, integers, grids) a draw "
+            "can land on a point that is already taken, and the policy keeps the points that "
+            "are new and draws again for the rest. When the draws run out before the batch "
+            "is complete, the policy raises an error instead of returning a repeated point "
+            "or fewer points than it was asked for. 0 makes the first draw the only one. "
+            "With an empty 'avoid_states' no point is a duplicate and it is never used. The "
+            "default is 10, the number that random search uses: each redraw replaces a point "
+            "by a new draw that repeats an earlier one with a probability of at most the "
+            "fraction of the space that is already taken, so while at most half of the space "
+            "is taken, a point survives 10 redraws as a repeat with a probability under 0.1 "
+            "percent, and the error is raised mostly when the space is nearly used up, which "
+            "is what it says."
         ),
     )
 

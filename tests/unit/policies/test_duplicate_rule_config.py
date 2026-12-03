@@ -111,7 +111,8 @@ class TestTheStoredForm:
 
     def test_it_is_written_as_a_list_of_names(self) -> None:
         assert stored(DuplicateRuleConfig()) == {
-            "avoid_states": ["pending", "completed", "failed", "abandoned"]
+            "avoid_states": ["pending", "completed", "failed", "abandoned"],
+            "max_redraws": 10,
         }
 
     def test_the_round_trip_through_json_is_exact(self) -> None:
@@ -130,3 +131,40 @@ class TestTheStoredForm:
     def test_it_is_not_a_component_and_has_no_type(self) -> None:
         # One rule with one meaning is not a seam (specification 3.10).
         assert "type" not in DuplicateRuleConfig.model_fields
+
+
+class TestMaxRedraws:
+    """How many times the policy draws again to replace a duplicate (roadmap task P6-03)."""
+
+    def test_the_default_is_the_one_random_search_uses(self) -> None:
+        from planexs.policies.RandomPolicyConfig import RandomPolicyConfig
+
+        assert DuplicateRuleConfig().max_redraws == 10
+        assert (
+            DuplicateRuleConfig().max_redraws
+            == RandomPolicyConfig.model_fields["max_redraws"].default
+        )
+
+    @pytest.mark.parametrize("value", [0, 1, 10, 500])
+    def test_a_count_of_zero_or_more_is_kept(self, value: int) -> None:
+        assert DuplicateRuleConfig(max_redraws=value).max_redraws == value
+
+    @pytest.mark.parametrize("bad", [-1, 1.5, True, "3", None])
+    def test_anything_else_is_refused_with_the_field(self, bad: object) -> None:
+        with pytest.raises(ValidationError, match="max_redraws"):
+            DuplicateRuleConfig(max_redraws=bad)  # type: ignore[arg-type]
+
+    def test_the_field_says_what_it_counts_and_what_happens_when_it_runs_out(self) -> None:
+        description = DuplicateRuleConfig.model_fields["max_redraws"].description
+
+        assert description is not None
+        assert "draws" in description
+        assert "raises an error" in description
+        assert "0 makes the first draw the only one" in description
+
+    def test_it_round_trips_through_json_with_the_states(self) -> None:
+        rule = DuplicateRuleConfig(avoid_states=["pending"], max_redraws=3)
+
+        loaded = DuplicateRuleConfig.model_validate(json.loads(json.dumps(stored(rule))))
+
+        assert loaded == rule

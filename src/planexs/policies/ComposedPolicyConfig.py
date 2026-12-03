@@ -8,6 +8,8 @@ from pydantic import Field, model_validator
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ComponentOf import ComponentOf
+from planexs.encoding.EncoderConfig import EncoderConfig
+from planexs.encoding.FeasibleSamplingConfig import FeasibleSamplingConfig
 from planexs.policies.DuplicateRuleConfig import DuplicateRuleConfig
 
 
@@ -37,15 +39,18 @@ class ComposedPolicyConfig(ComponentConfig):
     recipe's configuration of this schema, and a caller who writes a policy states all four.
     A default here would be a recipe in disguise, and a hidden one (specification 3.4).
 
-    The two other settings are the policy values of the composed policy itself, and they are
-    the settings that this task adds; the composed policy has no behaviour of its own yet.
-    `model_phase_start` is the switching rule (specification 5.9: "uses the design until a
-    configured amount of data exists, then switches to the model-based phase"), and
-    `duplicates` is the rule that keeps a suggestion from repeating an earlier trial.
+    The other settings are the policy values of the composed policy itself. `model_phase_start`
+    is the switching rule (specification 5.9: "uses the design until a configured amount of
+    data exists, then switches to the model-based phase"), and `duplicates` is the rule that
+    keeps a suggestion from repeating an earlier trial, with the number of redraws that it
+    allows. `encoder` and `sampling` are the settings of the encoding of the search space and
+    of the feasible-point sampler that every component of the policy works with, held here as
+    `RandomPolicyConfig` holds them: the policy builds the encoder and the constraints from
+    them, since no other part of a study defines where those settings live (roadmap task
+    P6-09 builds the study and may move them there).
 
-    The settings that a study holds and gives to every component alike, how the search space
-    is encoded and how feasible points are sampled, are not here: the composed policy gets
-    them from its study, as `RandomPolicyConfig` says of the policy that has to hold its own.
+    The design phase is implemented (roadmap task P6-03): until the model phase exists
+    (P6-04) the policy always suggests from the design.
 
     Attributes:
         type: The registered name, always `"composed_v1"`.
@@ -56,6 +61,8 @@ class ComposedPolicyConfig(ComponentConfig):
         model_phase_start: The number of completed trials from which the model phase begins.
             Never `None` once the configuration is validated.
         duplicates: The rule that keeps a suggestion from repeating an earlier trial.
+        encoder: The settings of the encoder that lays out the search space.
+        sampling: The settings of the feasible-point sampler and of the feasibility check.
     """
 
     type: Literal["composed_v1"] = Field(
@@ -148,6 +155,30 @@ class ComposedPolicyConfig(ComponentConfig):
             "when every value of its parameterization equals the trial's, exactly. Give "
             "'avoid_states' a shorter list to allow replicates of completed trials, which a "
             "noisy outcome wants."
+        ),
+    )
+
+    encoder: EncoderConfig = Field(
+        default_factory=EncoderConfig,
+        description=(
+            "The settings of the encoder that lays out the search space for every component "
+            "of the policy, with the schema and the defaults of a study's 'encoder' settings "
+            "(for example, which choices count as ordered, which decides whether a choice is "
+            "one ordered column or one column per level). The policy builds the encoder from "
+            "them and from the runtime settings of the study, which hold the precision and "
+            "the device, and gives it to the design, and in the model phase to the "
+            "surrogate, the acquisition and the optimizer, so that they all work on the same "
+            "encoding."
+        ),
+    )
+    sampling: FeasibleSamplingConfig = Field(
+        default_factory=FeasibleSamplingConfig,
+        description=(
+            "The settings of the feasible-point sampler and of the feasibility check that "
+            "the design is given, with the schema and the defaults of a study's 'sampling' "
+            "settings (the rounds of candidates, the hit-and-run chain inside linear "
+            "constraints, the tolerance). They matter only for a search space with "
+            "constraints."
         ),
     )
 
