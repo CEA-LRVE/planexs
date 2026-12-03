@@ -10,7 +10,6 @@ from functools import partial
 from typing import Any, TypeVar
 
 import torch
-from botorch.exceptions.errors import UnsupportedError
 from botorch.optim.initializers import gen_batch_initial_conditions
 from botorch.utils.sampling import manual_seed
 from torch import Tensor
@@ -18,8 +17,8 @@ from torch import Tensor
 from planexs.acquisition.drawSeed import drawSeed
 from planexs.encoding.sampleFeasibleEncoded import sampleFeasibleEncoded
 from planexs.optimizers.AbstractOptimizer import AbstractOptimizer
+from planexs.optimizers.addPendingPoints import addPendingPoints
 from planexs.optimizers.OptimizerContext import OptimizerContext
-from planexs.optimizers.OptimizerError import OptimizerError
 from planexs.optimizers.RelaxedSearchConfig import RelaxedSearchConfig
 
 logger = logging.getLogger(__name__)
@@ -236,7 +235,8 @@ class AbstractRelaxedOptimizer(AbstractOptimizer[SearchConfigT]):
         """Makes the points chosen so far pending for the search of the next one.
 
         The pending points of the context are kept: the acquisition was built with them, and
-        `set_X_pending` replaces what it holds.
+        `set_X_pending` replaces what it holds. See `addPendingPoints`, which the optimizers
+        that build a batch point by point share.
 
         Args:
             context: The acquisition and the pending points.
@@ -245,18 +245,6 @@ class AbstractRelaxedOptimizer(AbstractOptimizer[SearchConfigT]):
         Raises:
             OptimizerError: if the acquisition does not accept pending points.
         """
-        pending = torch.stack(chosen)
-        if context.pending_points is not None:
-            pending = torch.cat([context.pending_points, pending])
-        try:
-            context.acquisition.set_X_pending(pending)
-        except UnsupportedError as error:
-            raise OptimizerError(
-                "The acquisition does not take pending points into account, so a batch of "
-                "more than one point cannot be built from it: each point that is chosen must "
-                "be pending for the search of the next.",
-                component=f"acquisition_optimizer {self.config.type!r}",
-                field_path="acquisition",
-                suggestion="ask for one point at a time, or use an acquisition that supports "
-                "pending points (the pending:supported tag)",
-            ) from error
+        addPendingPoints(
+            context, chosen, component=f"acquisition_optimizer {self.config.type!r}"
+        )

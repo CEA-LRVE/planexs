@@ -12,9 +12,13 @@ the error for a context that does not fit or a result that breaks the contract
 (`OptimizerError`), the check of a set of points that both rely on (`checkedPoints`), the
 registry (`optimizerRegistry`) and the registration decorator (`registerOptimizer`). The
 optimizers themselves come with the tasks of roadmap Phase 5: the engine's gradient-based
-search on the relaxed encoding, `botorch_relaxed_v1` (`BotorchRelaxedOptimizer`), and the same
+search on the relaxed encoding, `botorch_relaxed_v1` (`BotorchRelaxedOptimizer`), the same
 search made for each assignment of the unordered choices, `botorch_mixed_v1`
-(`BotorchMixedOptimizer`), which both build on `AbstractRelaxedOptimizer`.
+(`BotorchMixedOptimizer`), which both build on `AbstractRelaxedOptimizer`, and the search that
+follows no gradient and scores random feasible candidates, `random_candidates_v1`
+(`RandomCandidatesOptimizer`), which works with an acquisition that is not differentiable. The
+batch loop that the optimizers of both families share, making each chosen point pending for the
+next, is `addPendingPoints`.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.encoding` and
 `planexs.acquisition`, and no higher layer. Like `encoding`, it may import torch and BoTorch;
@@ -32,7 +36,13 @@ the optimizer is silently unregistered (specification 5.12, 10.6).
 from planexs.optimizers import (
     BotorchMixedOptimizer,
     BotorchRelaxedOptimizer,
+    RandomCandidatesOptimizer,
     optimizerRegistry,
 )
 
-__all__ = ["BotorchMixedOptimizer", "BotorchRelaxedOptimizer", "optimizerRegistry"]
+__all__ = [
+    "BotorchMixedOptimizer",
+    "BotorchRelaxedOptimizer",
+    "RandomCandidatesOptimizer",
+    "optimizerRegistry",
+]
