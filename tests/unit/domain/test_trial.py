@@ -348,6 +348,18 @@ class TestTransitions:
                 move(trial, target)
             assert trial.state is origin
 
+    @pytest.mark.parametrize(("origin", "target"), ALL_PAIRS, ids=PAIR_IDS)
+    def test_requireMoveTo_refuses_exactly_the_illegal_pairs_and_moves_nothing(
+        self, origin: TrialState, target: TrialState
+    ) -> None:
+        trial = build(origin)
+        if (origin, target) in LEGAL_MOVES:
+            trial.requireMoveTo(target)
+        else:
+            with pytest.raises(TrialStateError, match=f"cannot become {target.value}"):
+                trial.requireMoveTo(target)
+        assert trial == build(origin)
+
     @pytest.mark.parametrize("origin", TERMINAL_STATES)
     @pytest.mark.parametrize(
         "operation",

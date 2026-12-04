@@ -141,6 +141,25 @@ class Trial(BaseModel):
             )
         return self
 
+    def requireMoveTo(self, target: TrialState) -> None:
+        """Checks that the table of ADR-0012 allows the trial to move to `target`, without
+        moving it.
+
+        This is the one place the table is enforced: `transitionTo` calls it. A caller that
+        has to build what a move needs (the study validates an observation before `tell`)
+        calls it first, so that an illegal move is reported as one, whatever else is wrong.
+
+        Args:
+            target: The state the trial would move to.
+
+        Raises:
+            TrialStateError: if the move is not one of the three legal ones, which includes
+                every move out of a terminal state, a move to the same state and any move to
+                pending.
+        """
+        if not self.state.canMoveTo(target):
+            raise _illegalMove(self, target)
+
     def transitionTo(
         self,
         target: TrialState,
@@ -150,8 +169,8 @@ class Trial(BaseModel):
     ) -> Trial:
         """Moves the trial to `target`, if the table of ADR-0012 allows it.
 
-        This is the one place the table is enforced: `tell`, `fail` and `abandon` call it. The
-        trial itself is not changed.
+        `tell`, `fail` and `abandon` call it, and it checks the move with `requireMoveTo`
+        before it looks at its other arguments. The trial itself is not changed.
 
         Args:
             target: The state to move to.
@@ -169,8 +188,7 @@ class Trial(BaseModel):
                 completed trial without an observation, or an observation on a trial that
                 is not completed.
         """
-        if not self.state.canMoveTo(target):
-            raise _illegalMove(self, target)
+        self.requireMoveTo(target)
         return Trial(
             id=self.id,
             parameters=self.parameters,

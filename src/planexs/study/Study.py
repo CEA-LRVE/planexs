@@ -11,8 +11,11 @@ from planexs.core.RngTree import RngTree
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.core.toResolvedConfig import toResolvedConfig
 from planexs.core.validateConfig import validateConfig
+from planexs.domain.Observation import Observation
+from planexs.domain.ObservationError import ObservationError
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
+from planexs.domain.TrialState import TrialState
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
@@ -51,8 +54,21 @@ class Study:
 
     **The study owns the history** (`History`): every trial in every state, in an append-only
     list, with ids from a counter and a version that changes at each change of a trial's
-    state. Nothing outside the study changes it. This class only reads it so far; the
-    operations that change it (ask, tell, fail, abandon, attach) are separate roadmap tasks.
+    state. Nothing outside the study changes it.
+
+    **A pending trial is reported by its id** (specification 5.4, FR23), in any order, with
+    one of three operations: `tell` completes it with an observation, `fail` records why the
+    evaluation produced none, and `abandon` withdraws it. Each does the same in the same
+    order. It looks up the trial and checks that it is pending (`TrialStateError` otherwise,
+    whatever else is wrong with the call), checks what was reported, replaces the record in
+    the history, which raises `history_version` by one, and then tells the policy
+    (`AbstractPolicy.trialChanged`) of the new record and of the state it left. So a refused
+    call changes nothing and tells nothing, the policy hears of changes in the order they are
+    made, and the history already holds a change when the policy hears of it. A policy must
+    not raise for a legal change; if one does, its error reaches the caller and the change
+    stays recorded, because the history is never rewritten.
+
+    Making trials (ask, attach) is a separate roadmap task.
 
     **The seed** feeds every random stream of the study through the derivation of `RngTree`
     (specification 3.7, 5.11). When none is given, entropy is drawn from the operating system,
@@ -199,6 +215,83 @@ class Study:
         """
         return self._history.trials()
 
+    def tell(
+        self,
+        trial_id: int,
+        values: Mapping[str, object],
+        *,
+        noise_std: Mapping[str, object] | None = None,
+    ) -> Trial:
+        """Completes a pending trial with what its evaluation measured.
+
+        The study builds the observation with `Observation.create`, which checks it against
+        the outcomes of the problem: one value for every outcome and no other name, each
+        legal for the kind of its outcome, and a noise standard deviation only where the kind
+        has one. The history version grows by one and the policy is told.
+
+        Args:
+            trial_id: The id of a pending trial of this study.
+            values: Maps outcome name to the observed value, as the caller measured it (a
+                label of a binary outcome can be `True` or `1`).
+            noise_std: Maps outcome name to the known standard deviation of its value, in the
+                units of the outcome, for the outcomes where it is known. `None` means it is
+                known for none.
+
+        Returns:
+            The completed trial, which holds the observation.
+
+        Raises:
+            TrialStateError: if no trial has this id, or the trial is not pending.
+            ObservationError: if `values` or `noise_std` is not a mapping, or the observation
+                does not match the outcomes.
+            OutcomeValueError: if a value is not legal for the kind of its outcome (`nan` for
+                a continuous one, say). An evaluation that gave no number is reported with
+                `fail`.
+        """
+        self._requireMove(trial_id, TrialState.completed)
+        _requireMapping(values, "values")
+        if noise_std is not None:
+            _requireMapping(noise_std, "noise_std")
+        observation = Observation.create(self._problem.outcomes, values, noise_std)
+        return self._move(trial_id, TrialState.completed, observation=observation)
+
+    def fail(self, trial_id: int, reason: str) -> Trial:
+        """Records that the evaluation of a pending trial produced no observation, and why.
+
+        The history version grows by one and the policy is told.
+
+        Args:
+            trial_id: The id of a pending trial of this study.
+            reason: Why the evaluation failed. Must not be blank. It is kept as written.
+
+        Returns:
+            The failed trial, which holds the reason.
+
+        Raises:
+            TrialStateError: if no trial has this id, or the trial is not pending.
+            ConfigError: if `reason` is not a string, or is blank.
+        """
+        self._requireMove(trial_id, TrialState.failed)
+        _requireReason(reason)
+        return self._move(trial_id, TrialState.failed, reason=reason)
+
+    def abandon(self, trial_id: int) -> Trial:
+        """Withdraws a pending trial: its evaluation is not expected any more.
+
+        The trial stays in the history. The history version grows by one and the policy is
+        told. A result that arrives afterwards cannot complete it.
+
+        Args:
+            trial_id: The id of a pending trial of this study.
+
+        Returns:
+            The abandoned trial.
+
+        Raises:
+            TrialStateError: if no trial has this id, or the trial is not pending.
+        """
+        return self._move(trial_id, TrialState.abandoned)
+
     def resolvedPolicyConfig(self) -> dict[str, Any]:
         """The resolved configuration of the policy: complete and JSON-compatible.
 
@@ -213,6 +306,51 @@ class Study:
             A new dictionary, so that a caller who changes it does not change the study.
         """
         return toResolvedConfig(self._resolved_policy.config)
+
+    def _requireMove(self, trial_id: int, target: TrialState) -> None:
+        """Checks that a trial of the study can move to `target`, before what the move
+        needs is looked at.
+
+        Args:
+            trial_id: The id of the trial.
+            target: The state it would move to.
+
+        Raises:
+            TrialStateError: if no trial has this id, or the lifecycle forbids the move.
+        """
+        self._history.get(trial_id).requireMoveTo(target)
+
+    def _move(
+        self,
+        trial_id: int,
+        target: TrialState,
+        *,
+        observation: Observation | None = None,
+        reason: str | None = None,
+    ) -> Trial:
+        """Moves a trial to another state in the history, then tells the policy.
+
+        It is the one route by which an operation changes the state of a trial, so that no
+        change goes unnoticed by the policy.
+
+        Args:
+            trial_id: The id of the trial.
+            target: The state to move to.
+            observation: What the evaluation measured, for a move to completed.
+            reason: Why the evaluation failed, for a move to failed.
+
+        Returns:
+            The trial in its new state.
+
+        Raises:
+            TrialStateError: if no trial has this id, or the lifecycle forbids the move.
+        """
+        previous = self._history.get(trial_id).state
+        moved = self._history.transition(
+            trial_id, target, observation=observation, reason=reason
+        )
+        self._policy.trialChanged(moved, previous)
+        return moved
 
 
 def _requireInstance(value: object, expected: type, name: str, how: str) -> None:
@@ -235,6 +373,49 @@ def _requireInstance(value: object, expected: type, name: str, how: str) -> None
             component="study",
             field_path=name,
             suggestion=how,
+        )
+
+
+def _requireMapping(value: object, name: str) -> None:
+    """Checks that what `tell` was given by outcome name is a mapping.
+
+    `Observation.create` expects one: without this check a bare number would raise a
+    `TypeError`, and an empty value that is not a mapping would be read as no noise at all.
+
+    Args:
+        value: The argument.
+        name: The name of the argument, for the error.
+
+    Raises:
+        ObservationError: if `value` is not a mapping.
+    """
+    if not isinstance(value, Mapping):
+        raise ObservationError(
+            f"A study needs the {name} of an observation to be a mapping from outcome name "
+            f"to number, but got {type(value).__name__}.",
+            component="study",
+            field_path=name,
+            suggestion="give a mapping with the outcome names as keys, such as {'y': 0.5}",
+        )
+
+
+def _requireReason(reason: object) -> None:
+    """Checks the reason of a failure, so that a bad one is a planexs error that names it
+    and not the validation error of the trial record.
+
+    Args:
+        reason: The argument.
+
+    Raises:
+        ConfigError: if it is not a string, or is blank.
+    """
+    if not isinstance(reason, str) or not reason.strip():
+        raise ConfigError(
+            f"A failed trial needs a reason that is a non-blank string, but got {reason!r}.",
+            component="study",
+            field_path="reason",
+            suggestion="say why the evaluation produced no observation, or use `abandon` to "
+            "withdraw a trial that was not evaluated",
         )
 
 

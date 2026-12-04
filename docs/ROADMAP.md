@@ -1141,12 +1141,16 @@ Introduce the `policy` kind, the composed policy, the goals' default recipes and
 
 ### P6-11. Study tell, fail and abandon
 
-**Size:** S | **Needs:** P6-09 | **Spec:** 5.4, FR23 | **Status:** todo
+**Size:** S | **Needs:** P6-09 | **Spec:** 5.4, FR23 | **Status:** done
 
 **Do.** Add the three operations by trial id: `tell` validates the observation against the outcomes and completes the trial; `fail` records a reason; `abandon` withdraws a pending trial. Each notifies the policy and changes the history version. Unknown ids and illegal transitions raise `TrialStateError`.
 
 **Done when.**
 - [ ] tests for each operation, for each illegal move, and for the notification order.
+
+**Note.** Decisions taken by this task, for the owner's review. (1) **What `tell` takes.** `tell(trial_id, values, noise_std=...)` takes the measured values by outcome name and builds the observation with `Observation.create` against the outcomes of the problem, as the docstring of `Trial` already said the study would. It does not take a ready `Observation`: that holds the stored form (a binary label is `1.0`), which a kind does not accept as a reported value. `noise_std` is keyword-only. Each operation returns the trial in its new state. P6-12 should give `attach` the same form. (2) **Order of checks and effects.** The id and the lifecycle first (`TrialStateError`, whatever else is wrong with the call), then what was reported, then the history, then `trialChanged(new_record, TrialState.pending)`. A refused call changes nothing and notifies nothing, and the history already holds a change when the policy hears of it. To check the move before building the observation, `Trial.requireMoveTo` was added; `transitionTo` calls it, so the table of ADR-0012 is still enforced in one place. (3) **Errors for what was reported.** An observation that does not fit the outcomes raises `ObservationError` or `OutcomeValueError`; the study also raises `ObservationError` for `values` or `noise_std` that is not a mapping, and `ConfigError` on `reason` for one that is blank or not a string (the error this code base uses for a bad argument; no new class), instead of the `TypeError` or the Pydantic error that would come from below. (4) **A policy that raises in `trialChanged`.** Its contract forbids it. If one does, the error reaches the caller and the change stays recorded, because the history is never rewritten, so repeating the call gives `TrialStateError`. Please confirm (3) and (4). (5) **Tests.** No study operation makes a pending trial until P6-10, so the tests add them through the private history; everything else goes through the study. P6-10 should replace that helper with `ask`. (6) **Checked by mutation:** twenty-one deliberate bugs in `Study` and `Trial`. One survived the first tests (the record of another trial returned) and was covered; all are caught now. (7) Size: within S in code (about 60 lines in 3 source files, about 210 with the docstrings).
+
+**Findings, not changed here.** (a) `Observation.create` reads `noise_std or {}`, so an empty or zero `noise_std` that is not a mapping is silently taken as no noise, and `values` that is not a mapping can raise a `TypeError`. The study guards its own call; `attach` (P6-12) must do the same, or `create` should be fixed. (b) `History` accepts only a Python `int` as an id, so a `numpy.int64` that equals a real id (from an array or a data frame) is reported as unknown.
 
 ### P6-12. Study attach
 

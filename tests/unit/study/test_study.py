@@ -541,10 +541,10 @@ class TestANewStudyHasNoHistory:
 class TestTheStudyReportsTheHistoryItOwns:
     """What the study shows is the history it holds: its trials and its version.
 
-    Nothing outside the study changes the history, and the operations that do (ask, tell, fail,
-    abandon, attach) are the tasks P6-10 and P6-11, which replace the direct access below with
-    the real route and test the version through it. Until then the history is reached here
-    through its private attribute, since this is the only way to put a trial in it.
+    Nothing outside the study changes the history. A trial is moved here with the study's own
+    operation (tested in `test_study_tell_fail_abandon.py`). Making one is the task of ask
+    (P6-10) and attach (P6-12): until then the history is reached through its private
+    attribute, since this is the only way to put a trial in it.
     """
 
     def test_the_trials_and_the_version_are_those_of_the_history(self) -> None:
@@ -553,7 +553,7 @@ class TestTheStudyReportsTheHistoryItOwns:
 
         first = history.add({"x": 0.25})
         history.add({"x": 0.75})
-        history.transition(first.id, TrialState.abandoned)
+        study.abandon(first.id)
 
         assert study.history_version == history.version == 3
         assert study.trials() == history.trials()
