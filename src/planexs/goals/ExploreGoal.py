@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from planexs.domain.Problem import Problem
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.ExploreGoalConfig import ExploreGoalConfig
+from planexs.goals.exploreRecipes import exploreRecipes
 from planexs.goals.registerGoal import registerGoal
 
 
@@ -23,8 +26,18 @@ class ExploreGoal(AbstractGoal[ExploreGoalConfig]):
 
     Like every goal it computes nothing (ADR-0013): it holds the names, which the acquisitions
     and the analyses of an exploration read through `effectiveOutcomes`, and it declares
-    `goal:explore`, which an exploration acquisition needs. It proposes no recipe and no
-    default analysis yet: the recipes come with the roadmap task P6-08.
+    `goal:explore`, which an exploration acquisition needs.
+
+    **Recipe.** It proposes one policy for a caller who gives none (`recipes`, below): the
+    composed policy with a Sobol design, the single-task GP, the negative integrated variance
+    and the mixed optimizer. The Gaussian process models continuous outcomes only, so the
+    recipe serves a problem whose outcomes are all continuous, and for any other the study is
+    refused with a message that says what is missing, since a recipe is never changed to fit.
+    The numbers, the size of the initial design, are the `recipe` setting of the configuration
+    and not the code of the recipe.
+
+    It proposes no default analysis yet: the analyses that answer it are written with the
+    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
 
     What the configuration cannot say, because it depends on the problem, is checked in
     `validateAgainst`: every outcome that is named must be an outcome of the problem. Any
@@ -43,6 +56,24 @@ class ExploreGoal(AbstractGoal[ExploreGoalConfig]):
                 the problem does have.
         """
         self.effectiveOutcomes(problem)
+
+    def recipes(self, problem: Problem) -> list[dict[str, Any]]:
+        """The policies this goal proposes for `problem`: the composed policy with the
+        negative integrated variance, and nothing after it.
+
+        The goal does not check compatibility: the study resolves the recipe against the
+        problem and the goal (`chooseRecipe`), and refuses it if its components cannot serve
+        them.
+
+        Args:
+            problem: The problem the study is built for. The size of the initial design grows
+                with the number of its parameters that are searched.
+
+        Returns:
+            A list of one new dictionary, a complete configuration of the `composed_v1`
+            policy, written with the numbers of `config.recipe`.
+        """
+        return exploreRecipes(problem, self.config.recipe)
 
     def effectiveOutcomes(self, problem: Problem) -> tuple[str, ...]:
         """The names of the outcomes to learn, once the goal is checked against `problem`.

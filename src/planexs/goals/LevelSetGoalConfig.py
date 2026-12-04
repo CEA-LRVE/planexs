@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from planexs.core.ComponentConfig import ComponentConfig
+from planexs.goals.LevelSetRecipeConfig import LevelSetRecipeConfig
 
 
 class LevelSetGoalConfig(ComponentConfig):
@@ -22,12 +23,20 @@ class LevelSetGoalConfig(ComponentConfig):
     goal is validated against the problem: a continuous outcome needs a `level`, and a binary
     one takes `binary_level` when `level` is not given.
 
+    A fourth setting, `recipe`, does not say what is wanted: it holds the numbers of the
+    policies that the goal proposes when the caller gives none (`LevelSetRecipeConfig`), such
+    as the size of the initial design. It has defaults for every field, so a caller who is
+    content with them leaves it out, and the resolved configuration writes them out
+    (specification 3.4).
+
     Attributes:
         type: The registered name, always `"level_set_v1"`.
         outcome: The name of the outcome whose level set is wanted.
         level: The level, or `None` to use the default for a binary outcome.
         binary_level: The probability used as the level of a binary outcome when `level` is
             not given.
+        recipe: The numbers of the recipes the goal proposes, such as the initial points per
+            parameter.
     """
 
     type: Literal["level_set_v1"] = Field(
@@ -75,5 +84,18 @@ class LevelSetGoalConfig(ComponentConfig):
             "material means. It is the only documented default of the level, and it lives "
             "here because a value that changes results is policy (specification 3.4). It "
             "has no effect on a continuous outcome, which always takes 'level'."
+        ),
+    )
+    recipe: LevelSetRecipeConfig = Field(
+        default_factory=LevelSetRecipeConfig,
+        description=(
+            "The numbers of the policies that the goal proposes when the study is given none "
+            "(its recipes), with the schema and the defaults of 'LevelSetRecipeConfig': "
+            "'initial_points_per_dimension' and 'min_initial_points', which size the initial "
+            "design from the number of parameters that are searched. They size the recipe of "
+            "a continuous outcome and the recipe of a binary one alike. It says nothing about "
+            "what is wanted, and it is not used when the caller gives a policy. The default "
+            "is the defaults of 'LevelSetRecipeConfig', which are written out in the "
+            "resolved configuration."
         ),
     )

@@ -29,7 +29,7 @@ _COMPONENT = "acquisition 'neg_integrated_variance_v1'"
         "would still be unsure of over the whole space once the candidate is measured."
     ),
     needs=frozenset({"posterior:gaussian", "goal:explore"}),
-    supports=frozenset({"pending:supported"}),
+    supports=frozenset({"pending:supported", "acquisition:differentiable"}),
 )
 class NegIntegratedVarianceBuilder(AbstractAcquisitionBuilder[NegIntegratedVarianceConfig]):
     """Builds BoTorch's `qNegIntegratedPosteriorVariance`: minus the variance that the model
@@ -72,10 +72,13 @@ class NegIntegratedVarianceBuilder(AbstractAcquisitionBuilder[NegIntegratedVaria
     gets a spread-out batch. A batch of `q` points is scored as a whole, by the variance after
     all of them.
 
-    **What it does not do.** It does not declare `acquisition:differentiable`: that tag is not
-    part of its contract, although the engine's function does give a gradient. It also relies
-    on a property of the engine's function: the variance of the model after conditioning must
-    not depend on the values that the candidate would bring, which is true of a Gaussian
+    **Gradients** (`acquisition:differentiable`). The engine's function is differentiable in
+    the candidate and gives a finite gradient, which a test checks, so the gradient-based
+    optimizers accept it. The tag was first left out of the contract (roadmap task P5-06) and
+    is declared since the explore recipe (P6-08), whose optimizer needs it.
+
+    **What it relies on.** The variance of the model after conditioning must not depend on the
+    values that the candidate would bring, which is true of a Gaussian
     process and not of a model whose noise depends on its outputs. It needs a model that can
     condition itself on points that have not been measured (a fantasy model), as the Gaussian
     processes do. It draws two seeds from the generator of the context (one for the points, one

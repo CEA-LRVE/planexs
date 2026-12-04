@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from planexs.core.ConfigError import ConfigError
 from planexs.domain.Outcome import Outcome
 from planexs.domain.Problem import Problem
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.LevelSetGoalConfig import LevelSetGoalConfig
+from planexs.goals.levelSetRecipes import levelSetRecipes
 from planexs.goals.registerGoal import registerGoal
 
 #: The registered names of the outcome kinds that a level set can be found for.
@@ -33,8 +36,19 @@ class LevelSetGoal(AbstractGoal[LevelSetGoalConfig]):
 
     Like every goal it computes nothing (ADR-0013): it holds the outcome and the level, which
     the acquisitions and the analyses of a level set read through `effectiveLevel`, and it
-    declares `goal:level_set`. It proposes no recipe and no default analysis yet: the recipes
-    come with the roadmap task P6-08.
+    declares `goal:level_set`.
+
+    **Recipes.** It proposes two policies, in order of preference, for a caller who gives none
+    (`recipes`, below): the composed policy with a Sobol design, the straddle acquisition and
+    the mixed optimizer, and as its surrogate the exact Gaussian process for a continuous
+    outcome or the variational classifier for a binary one. The goal proposes both whatever it
+    states, and the capability tags choose between them when the study is built: the Gaussian
+    process supports only continuous outcomes and the classifier only binary ones, so the exact
+    process is never taken for a binary outcome. The numbers, the size of the initial design,
+    are the `recipe` setting of the configuration and not the code of the recipe.
+
+    It proposes no default analysis yet: the analyses that answer it are written with the
+    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
 
     What the configuration cannot say, because it depends on the kind of the outcome, is
     checked in `validateAgainst`: the outcome must exist and be continuous or binary, a
@@ -56,6 +70,25 @@ class LevelSetGoal(AbstractGoal[LevelSetGoalConfig]):
                 field at fault (`outcome` or `level`) and a way to fix it.
         """
         self.effectiveLevel(problem)
+
+    def recipes(self, problem: Problem) -> list[dict[str, Any]]:
+        """The policies this goal proposes for `problem`, in order of preference: the composed
+        policy with the exact Gaussian process, then the one with the classifier.
+
+        The goal does not pick between the two: it does not read the kind of its outcome or
+        check compatibility, and the study keeps the first recipe whose components are
+        compatible with the problem and with this goal, which is the one whose surrogate models
+        the kind of the outcome (`chooseRecipe`).
+
+        Args:
+            problem: The problem the study is built for. The size of the initial design grows
+                with the number of its parameters that are searched.
+
+        Returns:
+            Two new dictionaries, each a complete configuration of the `composed_v1` policy,
+            written with the numbers of `config.recipe`.
+        """
+        return levelSetRecipes(problem, self.config.recipe)
 
     def effectiveLevel(self, problem: Problem) -> float:
         """The level the boundary is drawn at, once the goal is checked against `problem`.

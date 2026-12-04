@@ -292,11 +292,12 @@ class TestTheGoalIsRegistered:
     def test_its_label_names_the_registered_type(self) -> None:
         assert makeGoal().label == "goal 'explore_v1'"
 
-    def test_it_proposes_no_recipe_and_no_analysis_yet(self) -> None:
-        # Recipes come with roadmap task P6-08.
+    def test_it_proposes_one_recipe_and_no_analysis_yet(self) -> None:
+        # The recipe came with roadmap task P6-08 (`test_explore_goal_recipes.py` has what is
+        # in it); the analyses come with Phase 7.
         goal = makeGoal()
 
-        assert goal.recipes(makeProblem()) == []
+        assert len(goal.recipes(makeProblem())) == 1
         assert goal.defaultAnalyses() == []
 
     def test_it_keeps_the_configuration_it_was_made_with(self) -> None:
@@ -314,6 +315,7 @@ class TestTheRoundTrip:
         {"outcomes": ["yield"]},
         {"outcomes": ["phase", "cost"]},
         {"outcomes": ["yield", "cost", "phase"]},
+        {"recipe": {"initial_points_per_dimension": 3, "min_initial_points": 7}},
     ]
 
     @pytest.mark.parametrize("fields", CONFIGURATIONS)
@@ -351,6 +353,7 @@ class TestTheRoundTrip:
         assert toResolvedConfig(ExploreGoalConfig()) == {
             "type": "explore_v1",
             "outcomes": None,
+            "recipe": {"initial_points_per_dimension": 2, "min_initial_points": 5},
         }
 
     def test_the_goal_made_from_the_stored_form_behaves_like_the_first(self) -> None:

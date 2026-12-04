@@ -307,11 +307,12 @@ class TestTheGoalIsRegistered:
     def test_its_label_names_the_registered_type(self) -> None:
         assert makeGoal().label == "goal 'level_set_v1'"
 
-    def test_it_proposes_no_recipe_and_no_analysis_yet(self) -> None:
-        # Recipes come with roadmap task P6-08.
+    def test_it_proposes_two_recipes_and_no_analysis_yet(self) -> None:
+        # The recipes came with roadmap task P6-08 (`test_level_set_goal_recipes.py` has what
+        # is in them); the analyses come with Phase 7.
         goal = makeGoal(outcome=BINARY)
 
-        assert goal.recipes(makeProblem()) == []
+        assert len(goal.recipes(makeProblem())) == 2
         assert goal.defaultAnalyses() == []
 
     def test_it_keeps_the_configuration_it_was_made_with(self) -> None:
@@ -328,6 +329,11 @@ class TestTheRoundTrip:
         {"outcome": "phase", "level": 0.25},
         {"outcome": "phase", "binary_level": 0.8},
         {"outcome": "phase", "level": 0.25, "binary_level": 0.8},
+        {
+            "outcome": "yield",
+            "level": 42.5,
+            "recipe": {"initial_points_per_dimension": 3, "min_initial_points": 7},
+        },
     ]
 
     @pytest.mark.parametrize("fields", CONFIGURATIONS)
@@ -365,6 +371,7 @@ class TestTheRoundTrip:
             "outcome": "phase",
             "level": None,
             "binary_level": DOCUMENTED_BINARY_DEFAULT,
+            "recipe": {"initial_points_per_dimension": 2, "min_initial_points": 5},
         }
 
     def test_the_goal_made_from_the_stored_form_behaves_like_the_first(self) -> None:

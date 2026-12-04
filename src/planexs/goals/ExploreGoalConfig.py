@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from planexs.core.ComponentConfig import ComponentConfig
+from planexs.goals.ExploreRecipeConfig import ExploreRecipeConfig
 
 
 class ExploreGoalConfig(ComponentConfig):
@@ -20,9 +21,16 @@ class ExploreGoalConfig(ComponentConfig):
     The schema cannot see the problem, so it cannot tell whether a name is an outcome of it:
     `ExploreGoal.validateAgainst` checks that when the goal is validated against the problem.
 
+    A second setting, `recipe`, does not say what is wanted: it holds the numbers of the policy
+    that the goal proposes when the caller gives none (`ExploreRecipeConfig`), such as the size
+    of the initial design. It has defaults for every field, so a caller who is content with
+    them leaves it out, and the resolved configuration writes them out (specification 3.4).
+
     Attributes:
         type: The registered name, always `"explore_v1"`.
         outcomes: The names of the outcomes to learn, or `None` for all of them.
+        recipe: The numbers of the recipe the goal proposes, such as the initial points per
+            parameter.
     """
 
     type: Literal["explore_v1"] = Field(
@@ -45,6 +53,18 @@ class ExploreGoalConfig(ComponentConfig):
             "direction means unless the caller narrows it, and the goal then follows the "
             "problem if the problem changes. A list is never empty: to learn no outcome is "
             "not a goal, so an empty list is an error and is not read as 'all'."
+        ),
+    )
+    recipe: ExploreRecipeConfig = Field(
+        default_factory=ExploreRecipeConfig,
+        description=(
+            "The numbers of the policy that the goal proposes when the study is given none "
+            "(its recipe), with the schema and the defaults of 'ExploreRecipeConfig': "
+            "'initial_points_per_dimension' and 'min_initial_points', which size the initial "
+            "design from the number of parameters that are searched. It says nothing about "
+            "what is wanted, and it is not used when the caller gives a policy. The default "
+            "is the defaults of 'ExploreRecipeConfig', which are written out in the "
+            "resolved configuration."
         ),
     )
 

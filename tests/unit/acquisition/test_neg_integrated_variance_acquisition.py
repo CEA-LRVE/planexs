@@ -148,10 +148,14 @@ class TestTheRegistration:
 
         assert entry.needs == {"posterior:gaussian", "goal:explore"}
 
-    def test_it_supports_pending_points(self) -> None:
+    def test_it_supports_pending_points_and_gradients(self) -> None:
+        # The gradient tag was added with the explore recipe (roadmap task P6-08): both
+        # registered optimizers need it, and without it no recipe could maximize this
+        # acquisition. `test_the_engines_function_gives_a_gradient_in_the_candidate` is the
+        # evidence that the tag is true.
         entry = acquisitionRegistry().lookup("neg_integrated_variance_v1")
 
-        assert entry.supports == {"pending:supported"}
+        assert entry.supports == {"pending:supported", "acquisition:differentiable"}
 
     def test_it_needs_no_reference_set(self) -> None:
         # The points that it averages over are drawn from the encoder, by the builder.
@@ -496,8 +500,8 @@ class TestTheNativeFunction:
         assert spread.item() > twice.item()
 
     def test_the_engines_function_gives_a_gradient_in_the_candidate(self) -> None:
-        # Not declared (`acquisition:differentiable` is not in the contract of this entry), and
-        # recorded here so that a change of the engine is noticed.
+        # What the declared tag `acquisition:differentiable` rests on, and recorded here so
+        # that a change of the engine is noticed.
         function = build(explorer())
         candidate = candidates(0.5).clone().requires_grad_(True)
 
