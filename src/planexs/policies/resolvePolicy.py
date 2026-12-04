@@ -23,7 +23,7 @@ def resolvePolicy(
     *,
     problem: Problem,
     goal: AbstractGoal[Any],
-    encoder: EncoderConfig,
+    encoder: EncoderConfig | None = None,
 ) -> ResolvedComponent[ComponentEntry]:
     """Resolves a policy configuration and checks that it can work with a problem and a goal
     (specification 5.9, 5.12, FR25).
@@ -50,8 +50,8 @@ def resolvePolicy(
             configuration object. It is not modified.
         problem: What can be varied and what is measured.
         goal: What the study is for.
-        encoder: The encoding configuration that the policy encodes the search space with
-            (see `gatherParticipants`).
+        encoder: The encoding configuration that the policy encodes the search space with.
+            Left out, it is the one that the policy holds itself (see `gatherParticipants`).
 
     Returns:
         The resolved policy description: the registry entry of the policy, whose builder makes

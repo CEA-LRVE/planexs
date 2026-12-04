@@ -30,7 +30,7 @@ def gatherParticipants(
     goal: AbstractGoal[Any],
     policy: ResolvedComponent[ComponentEntry],
     *,
-    encoder: EncoderConfig,
+    encoder: EncoderConfig | None = None,
 ) -> list[Participant]:
     """Gathers everyone who takes part in the compatibility check of a study with this
     policy: the problem, the goal, the policy and the components it holds (specification
@@ -60,8 +60,12 @@ def gatherParticipants(
             resolved.
         encoder: The encoding configuration that the policy encodes the search space with. It
             decides whether a choice whose order is not declared is categorical, so the
-            problem needs `space:categorical` or not (`ProblemFacts` says why). It is the
-            configuration of the study, or the one that a policy holds itself.
+            problem needs `space:categorical` or not (`ProblemFacts` says why). Left out, it
+            is the one that the policy holds itself, in the `encoder` setting of its own
+            configuration (a composed policy and random search have one), and the schema
+            default of `EncoderConfig` for a policy that has none: the check then assumes what
+            the policy will do, and a study, which does not import the encoding layer, needs
+            nothing else. Given, it is used as it is.
 
     Returns:
         The participants, as a list in the order above.
@@ -72,9 +76,10 @@ def gatherParticipants(
             happen if it was resolved against a registry other than the current one.
     """
     facts = problem.facts()
+    layout = encoder if encoder is not None else _encoderOf(policy)
     needs = needsOfFacts(
         facts,
-        undeclared_choices_are_categorical=_undeclaredAreCategorical(problem, facts, encoder),
+        undeclared_choices_are_categorical=_undeclaredAreCategorical(problem, facts, layout),
     )
     table = KindTable.default()
     participants: list[Participant] = [
@@ -86,6 +91,21 @@ def gatherParticipants(
         entry = table.registry(kind).lookup(config.type)
         participants.append(DeclaredParticipant.fromEntry(kind, entry))
     return participants
+
+
+def _encoderOf(policy: ResolvedComponent[ComponentEntry]) -> EncoderConfig:
+    """The encoding configuration that a resolved policy holds itself.
+
+    Args:
+        policy: The policy as `resolveComponent` returned it.
+
+    Returns:
+        The `encoder` setting of its configuration when it has one that is an `EncoderConfig`,
+        and else the schema default `EncoderConfig()`, which is what an encoder built with no
+        setting uses.
+    """
+    held = getattr(policy.config, "encoder", None)
+    return held if isinstance(held, EncoderConfig) else EncoderConfig()
 
 
 def _undeclaredAreCategorical(

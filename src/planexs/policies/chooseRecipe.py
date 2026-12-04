@@ -18,7 +18,7 @@ _INDENT = "    "
 
 
 def chooseRecipe(
-    goal: AbstractGoal[Any], problem: Problem, *, encoder: EncoderConfig
+    goal: AbstractGoal[Any], problem: Problem, *, encoder: EncoderConfig | None = None
 ) -> ChosenRecipe:
     """Picks the first recipe of a goal whose policy is compatible with a problem
     (specification 5.7, 5.9, FR4, FR25).
@@ -43,8 +43,9 @@ def chooseRecipe(
     Args:
         goal: What the study is for. It proposes the recipes.
         problem: What can be varied and what is measured.
-        encoder: The encoding configuration that the policy will encode the search space with
-            (see `resolvePolicy`).
+        encoder: The encoding configuration that the policy will encode the search space with.
+            Left out, each recipe is checked with the one that it holds itself (see
+            `resolvePolicy`).
 
     Returns:
         The position of the recipe that was chosen and its resolved policy.

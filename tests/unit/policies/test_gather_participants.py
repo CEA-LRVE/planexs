@@ -6,10 +6,16 @@ fake `composed_v1` entry (which stands for the real one, as `conftest.py` says).
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, ClassVar, Literal
 
 import pytest
-from composed_policy_fakes import defineFakeComposedPolicy, defineFakeOptimizer
+from composed_policy_fakes import (
+    defineFakeComposedPolicy,
+    defineFakeOpaquePolicy,
+    defineFakeOptimizer,
+)
+from pydantic import Field, JsonValue, create_model
 from resolution_cases import composed, maximize, outcomesOf, problemOf
 
 import planexs.acquisition
@@ -18,6 +24,7 @@ import planexs.goals
 import planexs.optimizers
 import planexs.surrogates  # noqa: F401
 from planexs import Boolean, Categorical, Choice, LinearConstraint, Real
+from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ComponentEntry import ComponentEntry
 from planexs.core.KindTable import KindTable
 from planexs.core.Participant import Participant
@@ -26,9 +33,11 @@ from planexs.core.ResolvedComponent import ResolvedComponent
 from planexs.domain.Problem import Problem
 from planexs.encoding.EncoderConfig import EncoderConfig
 from planexs.goals.AbstractGoal import AbstractGoal
+from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.gatherParticipants import gatherParticipants
 from planexs.policies.needsOfFacts import needsOfFacts
 from planexs.policies.policyRegistry import policyRegistry
+from planexs.policies.registerPolicy import registerPolicy
 
 ENCODER = EncoderConfig()
 
@@ -45,7 +54,7 @@ def gather(
     problem: Problem | None = None,
     goal: AbstractGoal[Any] | None = None,
     policy: dict[str, Any] | None = None,
-    encoder: EncoderConfig = ENCODER,
+    encoder: EncoderConfig | None = ENCODER,
 ) -> list[Participant]:
     """The participants for a problem, a goal and a policy configuration, with defaults."""
     return gatherParticipants(
@@ -252,3 +261,91 @@ class TestChoicesOfUndeclaredOrder:
 
         assert "space:categorical" not in needs
         assert "constraints:equality" in needs
+
+
+class TestTheEncoderLeftOut:
+    """Without an `encoder` argument the check assumes what the policy will do: it reads the
+    encoding configuration that the policy holds itself. A study relies on this, since it does
+    not import the encoding layer and so cannot build an `EncoderConfig` of its own."""
+
+    NEVER: ClassVar[dict[str, str]] = {"unset_choice_ordering": "never"}
+    NUMERIC: ClassVar[dict[str, str]] = {"unset_choice_ordering": "numeric"}
+
+    @staticmethod
+    def needsOf(problem: Problem, policy: dict[str, Any]) -> frozenset[str]:
+        """The needs of the problem when the encoder is left out."""
+        return gatherParticipants(problem, maximize(), resolved(policy))[0].needs
+
+    @pytest.mark.usefixtures("kinds")
+    def test_a_composed_policy_s_own_rule_decides_what_the_problem_needs(self) -> None:
+        three = problemOf([Choice("n", [1, 2, 3], "int")])
+        two = problemOf([Choice("n", [1, 2], "int")])
+
+        assert "space:categorical" in self.needsOf(three, composed(encoder=self.NEVER))
+        assert "space:categorical" not in self.needsOf(three, composed())
+        assert "space:categorical" not in self.needsOf(two, composed(encoder=self.NUMERIC))
+        assert "space:categorical" in self.needsOf(two, composed())
+
+    @pytest.mark.usefixtures("kinds")
+    def test_an_encoder_that_is_given_wins_over_the_one_the_policy_holds(self) -> None:
+        three = problemOf([Choice("n", [1, 2, 3], "int")])
+
+        held_only = gather(three, policy=composed(encoder=self.NEVER), encoder=None)[0].needs
+        given = gather(three, policy=composed(encoder=self.NEVER), encoder=ENCODER)[0].needs
+
+        assert "space:categorical" in held_only
+        assert "space:categorical" not in given
+
+    def test_random_search_holds_an_encoder_too(self) -> None:
+        three = problemOf([Choice("n", [1, 2, 3], "int")])
+        design = {"type": "sobol_v1", "n_points": 4}
+
+        never = {"type": "random_policy_v1", "design": design, "encoder": self.NEVER}
+        default = {"type": "random_policy_v1", "design": design}
+
+        assert "space:categorical" in self.needsOf(three, never)
+        assert "space:categorical" not in self.needsOf(three, default)
+
+    @pytest.mark.usefixtures("kinds")
+    def test_a_policy_with_no_encoder_setting_gets_the_default_rule(
+        self, kinds: KindTable
+    ) -> None:
+        defineFakeOpaquePolicy("no_encoder_v1")
+        two = problemOf([Choice("n", [1, 2], "int")])
+        three = problemOf([Choice("n", [1, 2, 3], "int")])
+
+        assert "space:categorical" in self.needsOf(two, {"type": "no_encoder_v1"})
+        assert "space:categorical" not in self.needsOf(three, {"type": "no_encoder_v1"})
+
+    @pytest.mark.usefixtures("kinds")
+    def test_a_setting_called_encoder_that_is_not_an_encoder_configuration_is_ignored(
+        self,
+    ) -> None:
+        schema: type[ComponentConfig] = create_model(
+            "OddConfig",
+            __base__=ComponentConfig,
+            type=(
+                Literal["odd_encoder_v1"],
+                Field(default="odd_encoder_v1", description="Its name."),
+            ),
+            encoder=(str, Field(default="never", description="Not an encoder configuration.")),
+        )
+
+        @registerPolicy(
+            "odd_encoder_v1", config=schema, description="A policy with an odd setting."
+        )
+        class Odd(AbstractPolicy[Any]):
+            """A policy that is only ever configured."""
+
+            def suggest(self, view: Any, n: int) -> list[Any]:
+                raise AssertionError("never asked")
+
+            def exportState(self) -> dict[str, JsonValue]:
+                return {}
+
+            def importState(self, state: Mapping[str, JsonValue]) -> None:
+                raise AssertionError("never imported")
+
+        three = problemOf([Choice("n", [1, 2, 3], "int")])
+
+        assert "space:categorical" not in self.needsOf(three, {"type": "odd_encoder_v1"})
