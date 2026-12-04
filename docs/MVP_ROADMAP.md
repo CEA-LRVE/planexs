@@ -124,7 +124,7 @@ A wave is a set of cards whose needs (outside the ignored edges and the cards al
 | 10   | P5-12 | botorch_relaxed_v1 optimizer                           | M    | full  | done   |
 | 10   | P6-02 | Composed policy configuration                          | S    | full  | done   |
 | 11   | P5-13 | botorch_mixed_v1 optimizer                             | M    | full  | done   |
-| 11   | P6-03 | Composed policy: design phase                          | S    | full  | todo   |
+| 11   | P6-03 | Composed policy: design phase                          | S    | full  | done   |
 | 11   | P6-05 | Need resolution                                        | S    | full  | done   |
 | 12   | P6-04 | Composed policy: model phase                           | M    | full  | todo   |
 | 12   | P6-07 | Recipes for optimize goals                             | S    | slice | done   |

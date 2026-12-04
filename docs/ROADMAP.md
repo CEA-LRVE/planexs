@@ -1048,7 +1048,7 @@ Introduce the `policy` kind, the composed policy, the goals' default recipes and
 
 ### P6-03. Composed policy: design phase
 
-**Size:** S | **Needs:** P6-02 | **Spec:** 5.9 | **Status:** todo
+**Size:** S | **Needs:** P6-02 | **Spec:** 5.9 | **Status:** done
 
 **Do.** Implement `composed_v1.suggest` for the design phase: draw the requested number of points from the design with a generator derived for the ask, skip duplicates of existing and pending parameterizations according to the duplicate rule, and tag each suggestion with its phase.
 
