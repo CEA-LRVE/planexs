@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from planexs.domain.Problem import Problem
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.OptimizeGoalConfig import OptimizeGoalConfig
+from planexs.goals.optimizeRecipes import optimizeRecipes
 from planexs.goals.registerGoal import registerGoal
 
 # The capability tags of this goal. They are written once here, for the registry entry and for
@@ -46,9 +49,17 @@ class OptimizeGoal(AbstractGoal[OptimizeGoalConfig]):
       refused when the study is built and not discovered in the middle of a run (specification
       3.6). The legacy layer only logged a warning that it did not enforce them.
 
-    It proposes no recipe and no default analysis yet: the recipes are written with the
-    policies (roadmap task P6-07) and the analyses that answer it with the analyses (Phase 7),
-    and until then the contract's defaults, which propose nothing, apply.
+    **Recipes.** It proposes two policies, in order of preference, for a caller who gives none
+    (`recipes`, below): the composed policy with a Sobol design, a single-task GP, the mixed
+    optimizer and, as its acquisition, noisy expected improvement for one objective or noisy
+    expected hypervolume improvement for several unweighted ones. The goal proposes both
+    whatever it states, and the capability tags choose between them when the study is built:
+    the first acquisition needs `objectives:single` and the second `objectives:multi`, of which
+    the goal supports one. The numbers, the size of the initial design, are the `recipe`
+    setting of the configuration and not the code of the recipe.
+
+    It proposes no default analysis yet: the analyses that answer it are written with the
+    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
     """
 
     @property
@@ -105,6 +116,25 @@ class OptimizeGoal(AbstractGoal[OptimizeGoalConfig]):
                 field_path=f"outcome_constraints[{position}].outcome",
                 kinds=kinds,
             )
+
+    def recipes(self, problem: Problem) -> list[dict[str, Any]]:
+        """The policies this goal proposes for `problem`, in order of preference: the composed
+        policy with noisy expected improvement, then the one with noisy expected hypervolume
+        improvement.
+
+        The goal does not pick between the two: it does not check compatibility, and the study
+        keeps the first recipe whose components are compatible with the problem and with this
+        goal, which is the one that fits the objectives (`chooseRecipe`).
+
+        Args:
+            problem: The problem the study is built for. The size of the initial design grows
+                with the number of its parameters that are searched.
+
+        Returns:
+            Two new dictionaries, each a complete configuration of the `composed_v1` policy,
+            written with the numbers of `config.recipe`.
+        """
+        return optimizeRecipes(problem, self.config.recipe)
 
     def _isScalar(self) -> bool:
         """Whether the goal has one scalar objective: one outcome, or several that `weights`

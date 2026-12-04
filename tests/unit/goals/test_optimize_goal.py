@@ -523,6 +523,7 @@ ROUND_TRIP_CONFIG: dict[str, Any] = {
         {"outcome": "latency", "comparator": "<=", "bound": 50.0},
     ],
     "outcome_kinds": ["continuous"],
+    "recipe": {"initial_points_per_dimension": 3, "min_initial_points": 7},
 }
 
 
@@ -548,6 +549,7 @@ class TestTheRoundTrip:
             "weights": None,
             "outcome_constraints": [],
             "outcome_kinds": ["continuous"],
+            "recipe": {"initial_points_per_dimension": 2, "min_initial_points": 5},
         }
 
     def test_the_outcomes_keep_the_order_they_were_written_in(self) -> None:
@@ -583,6 +585,7 @@ class TestTheRoundTrip:
             "outcome_constraints:\n"
             "  - {outcome: throughput, comparator: '>=', bound: 100}\n"
             "  - {outcome: latency, comparator: '<=', bound: 50}\n"
+            "recipe: {initial_points_per_dimension: 3, min_initial_points: 7}\n"
         )
 
         from_yaml = resolveComponent(goalRegistry(), parseConfig(text, "yaml"))

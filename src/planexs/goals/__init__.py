@@ -9,7 +9,9 @@ components: the contract that every goal honours (`AbstractGoal`), the registry
 arrive one task at a time in roadmap Phase 4: the optimization (`OptimizeGoal`, registered
 as `optimize_v1`, with the `OutcomeConstraint` it holds), the level set (`LevelSetGoal`,
 registered as `level_set_v1`) and the exploration (`ExploreGoal`, registered as `explore_v1`)
-are here, and the recipes of the goals come with Phase 6.
+are here. The recipes of the goals come with Phase 6, one goal at a time: the optimization
+goal has its own (`optimizeRecipes`, with `OptimizeRecipeConfig` for their numbers and
+`searchedDimension` for the size of the problem), and the others propose none yet.
 
 The rule of this layer: it may import `planexs.core` and `planexs.domain`, and no higher layer.
 A goal is configuration, so the layer has no use for torch, BoTorch or Ax.

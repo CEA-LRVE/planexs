@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from composed_policy_fakes import defineFakeComposedPolicy
 
 from planexs.core.CapabilityVocabulary import CapabilityVocabulary
 from planexs.core.KindTable import KindTable
@@ -41,3 +42,19 @@ def isolatedPolicyKind(monkeypatch: pytest.MonkeyPatch) -> KindTable:
             copy.register(original.lookup(name))
     monkeypatch.setattr("planexs.core.KindTable._DEFAULT_TABLE", table)
     return table
+
+
+@pytest.fixture
+def kinds(isolatedPolicyKind: KindTable) -> KindTable:
+    """The isolated kind table, with a fake `composed_v1` policy that declares nothing.
+
+    The real composed policy is registered in the process-wide table (roadmap task P6-03), but
+    the isolated `policy` kind starts empty, so that a test can register the policy types that
+    it needs, with the tags that it chooses. The fake stands in for the composed policy with
+    the real configuration schema and, like the real one, no tag of its own, so that a recipe,
+    which is a configuration of that schema, can be resolved through the `policy` registry. The
+    components that a recipe names are the real ones, copied from the process-wide table.
+    `test_resolve_policy.py` checks that the real entry is resolved as the fake is.
+    """
+    defineFakeComposedPolicy()
+    return isolatedPolicyKind

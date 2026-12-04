@@ -1,7 +1,7 @@
 """Unit tests for `gatherParticipants`: who takes part in the check (roadmap P6-05).
 
 The policy is the composed one, as the real components of the earlier phases make it, behind a
-fake `composed_v1` entry (which stands for the real one, as the `kinds` fixture says).
+fake `composed_v1` entry (which stands for the real one, as `conftest.py` says).
 """
 
 from __future__ import annotations
@@ -34,19 +34,6 @@ ENCODER = EncoderConfig()
 
 #: The four kinds of component that a composed policy is made of.
 FOUR_KINDS = {"design", "surrogate", "acquisition", "acquisition_optimizer"}
-
-
-@pytest.fixture
-def kinds(isolatedPolicyKind: KindTable) -> KindTable:
-    """The isolated kind table, with a fake `composed_v1` policy that declares nothing.
-
-    The real composed policy is registered in the process-wide table (roadmap task P6-03), but
-    the isolated `policy` kind starts empty, so that a test can register the policy types that
-    it needs, with the tags that it chooses. The fake stands in for it with the real
-    configuration schema and, like the real one, no tag of its own.
-    """
-    defineFakeComposedPolicy()
-    return isolatedPolicyKind
 
 
 def resolved(data: dict[str, Any]) -> ResolvedComponent[ComponentEntry]:

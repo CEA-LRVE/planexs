@@ -8,6 +8,7 @@ from pydantic import Field, ValidationInfo, field_validator
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.domain.outcome_kinds.outcomeKindRegistry import outcomeKindRegistry
+from planexs.goals.OptimizeRecipeConfig import OptimizeRecipeConfig
 from planexs.goals.OutcomeConstraint import OutcomeConstraint
 
 #: What a caller wants of one outcome: its smallest or its largest value.
@@ -32,6 +33,11 @@ class OptimizeGoalConfig(ComponentConfig):
     - `outcome_constraints` limits what other outcomes, or these, may measure;
     - `outcome_kinds` says which kinds of outcome the goal can optimize or constrain.
 
+    A fifth, `recipe`, does not say what is wanted: it holds the numbers of the policies that
+    the goal proposes when the caller gives none (`OptimizeRecipeConfig`), such as the size of
+    the initial design. It has defaults for every field, so a caller who is content with them
+    leaves it out, and the resolved configuration writes them out (specification 3.4).
+
     This schema holds the stored form of what the legacy layer spread over `LegacyObjective`,
     `LegacyMetric` and `LegacyOutcomeConstraint`. Two things differ, on purpose. The weights
     are keyed by outcome name where `LegacyObjective` listed them in the order of its metrics,
@@ -52,6 +58,8 @@ class OptimizeGoalConfig(ComponentConfig):
         weights: Optionally maps each outcome of `outcomes` to a scalarizing weight.
         outcome_constraints: The limits on observed outcomes, empty if there are none.
         outcome_kinds: The registered names of the outcome kinds the goal accepts.
+        recipe: The numbers of the recipes the goal proposes, such as the initial points per
+            parameter.
     """
 
     type: Literal["optimize_v1"] = Field(
@@ -113,6 +121,18 @@ class OptimizeGoalConfig(ComponentConfig):
             "built-in kind whose values are measured numbers. A binary label has no "
             "direction, and is refused. A kind that a plugin registers (a count, an ordinal "
             "grade) is accepted by adding its name here, with no change to planexs."
+        ),
+    )
+    recipe: OptimizeRecipeConfig = Field(
+        default_factory=OptimizeRecipeConfig,
+        description=(
+            "The numbers of the policies that the goal proposes when the study is given none "
+            "(its recipes), with the schema and the defaults of 'OptimizeRecipeConfig': "
+            "'initial_points_per_dimension' and 'min_initial_points', which size the initial "
+            "design from the number of parameters that are searched. It says nothing about "
+            "what is wanted, and it is not used when the caller gives a policy. The default "
+            "is the defaults of 'OptimizeRecipeConfig', which are written out in the "
+            "resolved configuration."
         ),
     )
 

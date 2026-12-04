@@ -1,7 +1,7 @@
 """Unit tests for `resolvePolicy`: the need resolution of a policy (roadmap P6-05, spec 5.12).
 
 The policy is the composed one over the real components of the earlier phases, behind a fake
-`composed_v1` entry (which stands for the real one, as the `kinds` fixture says, and
+`composed_v1` entry (which stands for the real one, as `conftest.py` says, and
 `TestTheRealComposedPolicy` checks that the real one is resolved the same way). A combination
 that cannot work is built from real components where there is one, and else from a fake
 optimizer that declares less.
@@ -52,19 +52,6 @@ ALL_OPTIMIZER_TAGS = frozenset(
         "constraints:nonlinear",
     }
 )
-
-
-@pytest.fixture
-def kinds(isolatedPolicyKind: KindTable) -> KindTable:
-    """The isolated kind table, with a fake `composed_v1` policy that declares nothing.
-
-    The real composed policy is registered in the process-wide table (roadmap task P6-03), but
-    the isolated `policy` kind starts empty, so that a test can register the policy types that
-    it needs, with the tags that it chooses. The fake stands in for it with the real
-    configuration schema and, like the real one, no tag of its own.
-    """
-    defineFakeComposedPolicy()
-    return isolatedPolicyKind
 
 
 def resolve(
