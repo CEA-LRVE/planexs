@@ -1,20 +1,25 @@
-"""Fakes for the tests of the composed policy (roadmap tasks P6-02 and P6-03).
+"""Fakes for the tests of the composed policy: its configuration (roadmap task P6-02), its
+design phase (roadmap task P6-03) and the resolution of its needs (roadmap task P6-05).
 
 The composed policy nests a component of four kinds. Three of them have real components to
 resolve to (the designs, the surrogates and the acquisitions of the earlier phases), and the
 fourth has none until roadmap task P5-12, so these tests register a fake optimizer in the
 isolated kind table. A second fake is a design whose schema has no `n_points`, which the design
 contract does not require, to test the default of the switching rule where it cannot apply.
-Nothing here ever searches or draws: the configuration is the unit under test.
+A third is a policy registered as `composed_v1` in an isolated `policy` kind, with the tags
+that a test gives it: it stands for the real composed policy (registered since roadmap task
+P6-03, with no tag of its own) so that the resolution of a configuration of this schema can be
+tested with a policy type that declares needs or supports. Nothing here ever searches or
+draws: the configuration is the unit under test.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import torch
-from pydantic import Field, create_model
+from pydantic import Field, JsonValue, create_model
 from torch import Tensor
 
 from planexs import (
@@ -40,6 +45,9 @@ from planexs.goals.ExploreGoalConfig import ExploreGoalConfig
 from planexs.optimizers.AbstractOptimizer import AbstractOptimizer
 from planexs.optimizers.OptimizerContext import OptimizerContext
 from planexs.optimizers.registerOptimizer import registerOptimizer
+from planexs.policies.AbstractPolicy import AbstractPolicy
+from planexs.policies.ComposedPolicyConfig import ComposedPolicyConfig
+from planexs.policies.registerPolicy import registerPolicy
 from planexs.policies.StudyStateView import StudyStateView
 
 
@@ -308,3 +316,82 @@ def definePlugDesign() -> type[PlugDesign]:
         description="A design that records what it is asked, for tests.",
     )(PlugDesign)
     return PlugDesign
+
+
+# --------------------------------------------------------------------------------------------
+# A policy registered as `composed_v1` in an isolated kind: the resolution of needs
+# --------------------------------------------------------------------------------------------
+
+
+def defineFakeComposedPolicy(
+    *, needs: frozenset[str] = frozenset(), supports: frozenset[str] = frozenset()
+) -> type[AbstractPolicy[ComposedPolicyConfig]]:
+    """Registers a fake policy as `composed_v1`, with the configuration of the composed policy.
+
+    Call it inside a test that uses `isolatedPolicyKind`, whose `policy` kind starts empty: the
+    name is permanent, and the real composed policy has it in the real registry.
+
+    Args:
+        needs: The capability tags that the policy type declares it needs.
+        supports: The capability tags that the policy type declares it supports.
+
+    Returns:
+        The registered class.
+    """
+
+    @registerPolicy(
+        "composed_v1",
+        config=ComposedPolicyConfig,
+        description="A fake composed policy for tests.",
+        needs=needs,
+        supports=supports,
+    )
+    class FakeComposed(AbstractPolicy[ComposedPolicyConfig]):
+        """A policy that is only ever configured, never asked."""
+
+        def suggest(self, view: Any, n: int) -> list[Any]:
+            raise AssertionError("the resolution tests never ask")
+
+        def exportState(self) -> dict[str, JsonValue]:
+            return {}
+
+        def importState(self, state: Mapping[str, JsonValue]) -> None:
+            raise AssertionError("the resolution tests never import")
+
+    return FakeComposed
+
+
+def defineFakeOpaquePolicy(
+    name: str, *, supports: frozenset[str] = frozenset()
+) -> type[AbstractPolicy[Any]]:
+    """Registers a fake opaque policy: one that holds no component, like an adapter.
+
+    Call it inside a test that uses `isolatedPolicyKind`: a registered name is permanent.
+
+    Args:
+        name: The registered name.
+        supports: The capability tags that the policy type declares it supports.
+
+    Returns:
+        The registered class.
+    """
+
+    @registerPolicy(
+        name,
+        config=_config(name),
+        description="A fake opaque policy for tests.",
+        supports=supports,
+    )
+    class FakeOpaque(AbstractPolicy[Any]):
+        """A policy that is only ever configured, never asked."""
+
+        def suggest(self, view: Any, n: int) -> list[Any]:
+            raise AssertionError("the resolution tests never ask")
+
+        def exportState(self) -> dict[str, JsonValue]:
+            return {}
+
+        def importState(self, state: Mapping[str, JsonValue]) -> None:
+            raise AssertionError("the resolution tests never import")
+
+    return FakeOpaque

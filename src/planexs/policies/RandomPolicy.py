@@ -18,21 +18,50 @@ from planexs.encoding.EncodedConstraints import EncodedConstraints
 from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder
 from planexs.encoding.torch_runtime import torchGenerator
 from planexs.goals.AbstractGoal import AbstractGoal
+
+# Imported for their effect, which is to register the capability tags that the policy declares
+# below: `space:*` and `constraints:*` come with the optimizers (here), `outputs:*` with the
+# surrogates (the last import). The registry checks the tags of an entry when the entry is
+# registered, so they must exist by then, whichever module of the package a caller imports
+# first.
+from planexs.optimizers import optimizerRegistry  # noqa: F401
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.RandomPolicyConfig import RandomPolicyConfig
 from planexs.policies.registerPolicy import registerPolicy
 from planexs.policies.StudyStateView import StudyStateView
 from planexs.policies.Suggestion import Suggestion
 
+# Imported for its effect as well: it registers `outputs:single` and `outputs:multi`.
+from planexs.surrogates import surrogateRegistry  # noqa: F401
+
 #: The path of the stream that the nested design draws from, as the specification names a
 #: component (specification 5.11): the design of the policy.
 _DESIGN_PATH = "policy.design"
+
+#: What the policy declares it supports (specification 5.12): every feature of a problem that
+#: the compatibility check can ask for. The design honours the space and the constraints, and
+#: the policy never reads an outcome, so it works with any number of outcomes of any built-in
+#: kind. A kind of outcome that a plugin registers has a tag of its own, which is not in this
+#: list: a plugin that wants random search for its kind registers a policy that declares it.
+_SUPPORTS = frozenset(
+    {
+        "space:categorical",
+        "space:conditional",
+        "constraints:linear",
+        "constraints:equality",
+        "constraints:nonlinear",
+        "outputs:multi",
+        "outcome_kind:binary",
+        "outcome_kind:continuous",
+    }
+)
 
 
 @registerPolicy(
     "random_policy_v1",
     config=RandomPolicyConfig,
     description="Random search: draws points from a design, ignoring the observations.",
+    supports=_SUPPORTS,
 )
 class RandomPolicy(AbstractPolicy[RandomPolicyConfig]):
     """Random search: every suggestion is a point that a design draws, whatever the history
@@ -74,11 +103,12 @@ class RandomPolicy(AbstractPolicy[RandomPolicyConfig]):
     points that were repeats. The same study seed, ask index and history give the same
     suggestions.
 
-    **Capability tags.** The entry declares none. The policy needs nothing from the other
-    participants, and it supports every kind of search space and constraint, since the design
-    honours them; those tags are not in the vocabulary yet (they are registered with the
-    optimizers, roadmap task P5-11), and a declaration of support for them is added to the
-    entry when they are.
+    **Capability tags.** The policy needs nothing from the other participants. It supports
+    every feature of a problem that the compatibility check asks for (`space:categorical`,
+    `space:conditional`, the three `constraints:*` tags, `outputs:multi` and the two built-in
+    `outcome_kind:*` tags): the design honours the space and the constraints, and no outcome
+    is read. Without the declaration, the study that runs the check would reject random search
+    on any problem that has one of these features (roadmap task P6-05).
 
     Args:
         config: The validated configuration of the policy.

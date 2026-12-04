@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
 import numpy as np
@@ -52,6 +52,7 @@ from planexs.encoding.EncoderConfig import EncoderConfig
 from planexs.encoding.FeasibleSamplingConfig import FeasibleSamplingConfig
 from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder
 from planexs.policies.AbstractPolicy import AbstractPolicy
+from planexs.policies.needsOfFacts import needsOfFacts
 from planexs.policies.policyRegistry import policyRegistry
 from planexs.policies.RandomPolicy import RandomPolicy
 from planexs.policies.RandomPolicyConfig import RandomPolicyConfig
@@ -110,6 +111,80 @@ def finiteProblem(levels: int = 3) -> Problem:
     """One categorical parameter with `levels` levels: the whole space is `levels` points."""
     names = [chr(ord("a") + index) for index in range(levels)]
     return problemOver(SearchSpace([Categorical("kind", names)]))
+
+
+def categoricalProblem() -> Problem:
+    """An unordered categorical next to a real, so that the space is not finite."""
+    return problemOver(
+        SearchSpace([Real("x", 0.0, 1.0), Categorical("kind", ["a", "b", "c"])])
+    )
+
+
+def conditionalProblem() -> Problem:
+    """A categorical whose level `b` switches on a second parameter, `depth`."""
+    return problemOver(
+        SearchSpace(
+            [
+                Real("x", 0.0, 1.0),
+                Categorical("kind", ["a", "b"], dependent_parameters={"b": ["depth"]}),
+                Integer("depth", 1, 5),
+            ]
+        )
+    )
+
+
+def linearProblem() -> Problem:
+    """Two reals under a linear inequality: `x + y <= 1`."""
+    return problemOver(
+        SearchSpace(
+            [Real("x", 0.0, 1.0), Real("y", 0.0, 1.0)],
+            [LinearConstraint({"x": 1.0, "y": 1.0}, 1.0, "<=")],
+        )
+    )
+
+
+def nonlinearProblem() -> Problem:
+    """Two reals under a nonlinear inequality: `x * y >= 0.1`."""
+    return problemOver(
+        SearchSpace(
+            [Real("x", 0.0, 1.0), Real("y", 0.0, 1.0)],
+            [NonlinearConstraint("x * y", ">=", 0.1)],
+        )
+    )
+
+
+def severalOutcomesProblem() -> Problem:
+    """Two reals and two continuous outcomes."""
+    return Problem(
+        search_space=SearchSpace([Real("x", 0.0, 1.0)]),
+        outcomes=[
+            Outcome(name="yield", type="continuous"),
+            Outcome(name="cost", type="continuous"),
+        ],
+    )
+
+
+def binaryProblem() -> Problem:
+    """One real and one binary outcome."""
+    return Problem(
+        search_space=SearchSpace([Real("x", 0.0, 1.0)]),
+        outcomes=[Outcome(name="yield", type="binary")],
+    )
+
+
+#: For each capability tag the policy declares, a problem that has the feature the tag stands
+#: for. The test of the declaration runs the policy on each, and checks that the facts of the
+#: problem really ask for that tag.
+FEATURE_PROBLEMS: dict[str, Callable[[], Problem]] = {
+    "space:categorical": categoricalProblem,
+    "space:conditional": conditionalProblem,
+    "constraints:linear": linearProblem,
+    "constraints:equality": mixtureProblem,
+    "constraints:nonlinear": nonlinearProblem,
+    "outputs:multi": severalOutcomesProblem,
+    "outcome_kind:binary": binaryProblem,
+    "outcome_kind:continuous": lambda: problemOver(makeProblem().search_space),
+}
 
 
 def build(
@@ -263,14 +338,11 @@ class TestRegistration:
         )
         assert callable(entry.builder)
 
-    def test_the_entry_declares_no_tag(self) -> None:
-        # The tags of the problem features are registered with the optimizers (P5-11): until
-        # then there is nothing to declare, and a declaration of what the policy needs is
-        # empty because it needs nothing from any other participant.
+    def test_the_entry_needs_nothing_and_declares_every_feature_of_a_problem(self) -> None:
         entry = policyRegistry().lookup(NAME)
 
         assert entry.needs == frozenset()
-        assert entry.supports == frozenset()
+        assert entry.supports == set(FEATURE_PROBLEMS)
 
     def test_a_fresh_interpreter_that_imports_the_package_has_the_policy_registered(
         self,
@@ -1042,12 +1114,31 @@ class TestNotifications:
 
 
 class TestTheCompatibilityCheck:
-    def test_the_policy_has_a_label_and_needs_and_supports_nothing(self) -> None:
+    def test_the_policy_has_a_label_and_the_tags_of_its_entry(self) -> None:
         policy = build()
+        entry = policyRegistry().lookup(NAME)
 
         assert policy.label == "policy 'random_policy_v1'"
         assert policy.needs == frozenset()
-        assert policy.supports == frozenset()
+        assert policy.supports == entry.supports
 
     def test_a_study_made_of_the_policy_alone_is_compatible(self) -> None:
         checkCompatibility([build()])
+
+    @pytest.mark.parametrize("tag", sorted(FEATURE_PROBLEMS))
+    def test_each_tag_it_declares_is_true_of_a_problem_that_asks_for_it(
+        self, tag: str
+    ) -> None:
+        # A declaration must be true (specification 10.6): the problem has the feature, the
+        # facts of the problem ask for the tag, and the policy serves the problem with
+        # legal points.
+        problem = FEATURE_PROBLEMS[tag]()
+
+        asked = needsOfFacts(problem.facts(), undeclared_choices_are_categorical=False)
+        suggestions = build(problem).suggest(viewOf(problem), 4)
+
+        assert tag in asked
+        assert tag in build(problem).supports
+        assert len(suggestions) == 4
+        for suggestion in suggestions:
+            problem.validateParameterization(suggestion.parameters)
