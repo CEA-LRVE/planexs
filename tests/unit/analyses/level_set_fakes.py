@@ -102,6 +102,8 @@ def makeProfileSurrogate(
     model: ProfileModel,
     *,
     with_link: bool = False,
+    n_observations: int = 5,
+    is_low_data: bool = False,
 ) -> Surrogate:
     """A real `Surrogate`, with its real encoder, over a profile model.
 
@@ -110,11 +112,13 @@ def makeProfileSurrogate(
         model: The native model.
         with_link: Give the surrogate a probit link, so that it speaks of a latent and a
             response space like the classifier does.
+        n_observations: How many observations the fit status says it was fitted on.
+        is_low_data: Whether the fit status flags that count as too small.
     """
     runtime = RuntimeConfig()
     built = BuiltSurrogate(
         model=model,  # type: ignore[arg-type]
-        status=FitStatus(n_observations=5, is_low_data=False, warnings=()),
+        status=FitStatus(n_observations=n_observations, is_low_data=is_low_data, warnings=()),
         link=probitLink() if with_link else None,
     )
     return Surrogate(

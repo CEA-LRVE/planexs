@@ -22,13 +22,25 @@ above, below or uncertain by a posterior band, and the points nearest to the lev
 a `LevelSetEstimateResult` of `LevelSetPoint`s, whose labels follow one rule, `levelSetLabel`.
 The analyses that evaluate the model on a sample share `sampleCandidateParameterizations`, and
 those that group or compare parameterizations share `parameterizationKey`.
+What the surrogate depends on is `parameter_importance_v1` (`ParameterImportance`, with its
+settings in `ParameterImportanceConfig`): the first-order and total-order Sobol indices of each
+searched parameter for each outcome, from the posterior mean, by Saltelli's scheme
+(`saltelliMatrices`, `sobolIndices`). It returns a `ParameterImportanceResult` of
+`OutcomeImportance` records.
 """
 
 from planexs.analyses import (
     BestObserved,
     BestPosteriorMean,
     LevelSetEstimate,
+    ParameterImportance,
     analysisRegistry,
 )
 
-__all__ = ["BestObserved", "BestPosteriorMean", "LevelSetEstimate", "analysisRegistry"]
+__all__ = [
+    "BestObserved",
+    "BestPosteriorMean",
+    "LevelSetEstimate",
+    "ParameterImportance",
+    "analysisRegistry",
+]
