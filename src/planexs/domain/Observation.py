@@ -165,13 +165,19 @@ class Observation(BaseModel):
             The observation, with every value stored as its kind returns it.
 
         Raises:
-            ObservationError: if an outcome has no value, a value or a noise standard
-                deviation names something that is no outcome, a noise standard deviation is
-                given for an outcome whose kind has none, or one is not a finite number of
-                zero or more.
+            ObservationError: if `values` is not a mapping, `noise_std` is neither a mapping
+                nor `None`, an outcome has no value, a value or a noise standard deviation
+                names something that is no outcome, a noise standard deviation is given for
+                an outcome whose kind has none, or one is not a finite number of zero or
+                more.
             OutcomeValueError: if a value is not legal for the kind of its outcome.
         """
-        checked, noise = _checkAgainst(outcomes, values, noise_std or {})
+        _requireMapping(values, "values")
+        if noise_std is None:
+            noise_std = {}
+        else:
+            _requireMapping(noise_std, "noise_std")
+        checked, noise = _checkAgainst(outcomes, values, noise_std)
         return cls(values=checked, noise_std=noise)
 
     def __hash__(self) -> int:
@@ -180,6 +186,29 @@ class Observation(BaseModel):
         """
         return hash(
             (tuple(sorted(self.values.items())), tuple(sorted(self.noise_std.items())))
+        )
+
+
+def _requireMapping(value: object, field: str) -> None:
+    """Checks that what a caller reports by outcome name is a mapping.
+
+    An empty value that is not a mapping (`0`, `[]`, `""`) is refused like any other, and is
+    never read as "no noise".
+
+    Args:
+        value: The argument.
+        field: `"values"` or `"noise_std"`, the argument it is.
+
+    Raises:
+        ObservationError: if `value` is not a mapping.
+    """
+    if not isinstance(value, Mapping):
+        raise ObservationError(
+            f"The {field} of an observation must be a mapping from outcome name to number, "
+            f"but got {type(value).__name__}.",
+            component="observation",
+            field_path=field,
+            suggestion="give a mapping with the outcome names as keys, such as {'y': 0.5}",
         )
 
 

@@ -37,6 +37,7 @@ from planexs.core.resolveComponent import resolveComponent
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.core.toResolvedConfig import toResolvedConfig
 from planexs.domain.Outcome import Outcome
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Problem import Problem
 from planexs.domain.TrialState import TrialState
 from planexs.goals.AbstractGoal import AbstractGoal
@@ -459,6 +460,50 @@ class TestTheRuntimeSettings:
         assert raised.value.field_path == "runtime"
 
 
+class TestTheParameterizationCheckSettings:
+    def test_they_default_to_the_settings_of_the_schema(self) -> None:
+        study = Study(problemOf(), maximize())
+
+        assert study.parameterization_check == ParameterizationCheckConfig()
+
+    def test_a_mapping_is_validated_and_every_default_filled_in(self) -> None:
+        study = Study(
+            problemOf(), maximize(), parameterization_check={"constraint_tolerance": 0.5}
+        )
+
+        assert study.parameterization_check == ParameterizationCheckConfig(
+            constraint_tolerance=0.5
+        )
+
+    def test_a_configuration_object_is_kept_as_it_is(self) -> None:
+        check = ParameterizationCheckConfig(grid_tolerance=0.25)
+
+        study = Study(problemOf(), maximize(), parameterization_check=check)
+
+        assert study.parameterization_check is check
+
+    @pytest.mark.parametrize(
+        ("bad", "field"),
+        [
+            ({"grid_tolerance": -1.0}, "grid_tolerance"),
+            ({"constraint_tolerance": float("nan")}, "constraint_tolerance"),
+            ({"x": 1}, "x"),
+        ],
+    )
+    def test_a_setting_that_is_not_valid_names_its_field(
+        self, bad: dict[str, object], field: str
+    ) -> None:
+        with pytest.raises(ConfigError, match=field):
+            Study(problemOf(), maximize(), parameterization_check=bad)
+
+    @pytest.mark.parametrize("bad", [1e-6, "exact", ["grid_tolerance"], RuntimeConfig()])
+    def test_what_is_not_a_mapping_or_the_configuration_is_refused(self, bad: object) -> None:
+        with pytest.raises(ConfigError, match="parameterization check") as raised:
+            Study(problemOf(), maximize(), parameterization_check=bad)  # type: ignore[arg-type]
+
+        assert raised.value.field_path == "parameterization_check"
+
+
 class TestTheSeed:
     def test_a_seed_that_was_given_is_the_seed_of_the_study(self) -> None:
         assert Study(problemOf(), maximize(), seed=7).seed == 7
@@ -542,9 +587,9 @@ class TestTheStudyReportsTheHistoryItOwns:
     """What the study shows is the history it holds: its trials and its version.
 
     Nothing outside the study changes the history. A trial is moved here with the study's own
-    operation (tested in `test_study_tell_fail_abandon.py`). Making one is the task of ask
-    (P6-10) and attach (P6-12): until then the history is reached through its private
-    attribute, since this is the only way to put a trial in it.
+    operation (tested in `test_study_tell_fail_abandon.py`). Making a pending one is the task
+    of ask (P6-10): until then the history is reached through its private attribute, since
+    this is the only way to put a pending trial in it.
     """
 
     def test_the_trials_and_the_version_are_those_of_the_history(self) -> None:

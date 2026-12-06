@@ -98,6 +98,44 @@ class TestCreate:
         assert observation.noise_std == {"yield": 0.05}
 
 
+class TestWhatIsReportedIsAMapping:
+    @pytest.mark.parametrize(
+        "bad",
+        [0.5, 0, None, [], [0.5], "", "yield", Observation(values={"yield": 0.5})],
+        ids=["number", "zero", "none", "empty list", "list", "empty text", "text", "record"],
+    )
+    def test_values_that_are_not_a_mapping_are_refused(self, bad: Any) -> None:
+        outcome = Outcome(name="yield", type="continuous")
+
+        with pytest.raises(ObservationError, match=r"values .* must be a mapping") as raised:
+            Observation.create([outcome], bad)
+
+        assert raised.value.field_path == "values"
+
+    @pytest.mark.parametrize("bad", [0.1, 0, 0.0, False, [], (), "", [("yield", 0.1)]])
+    def test_noise_that_is_not_a_mapping_is_refused_and_never_read_as_none_known(
+        self, bad: Any
+    ) -> None:
+        outcome = Outcome(name="yield", type="continuous")
+
+        with pytest.raises(
+            ObservationError, match=r"noise_std .* must be a mapping"
+        ) as raised:
+            Observation.create([outcome], {"yield": 1.0}, bad)
+
+        assert raised.value.field_path == "noise_std"
+
+    @pytest.mark.parametrize("none_known", [None, {}])
+    def test_none_and_an_empty_mapping_both_mean_that_no_noise_is_known(
+        self, none_known: dict[str, object] | None
+    ) -> None:
+        outcome = Outcome(name="yield", type="continuous")
+
+        observation = Observation.create([outcome], {"yield": 1.0}, none_known)
+
+        assert observation.noise_std == {}
+
+
 class TestEveryOutcomeIsPresentAndNothingElse:
     def test_an_outcome_without_a_value_is_refused(self) -> None:
         with pytest.raises(ObservationError, match="no value for 'cost'") as caught:

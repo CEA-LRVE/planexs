@@ -8,6 +8,7 @@ grows and never reorders; and a trial that was handed out is never rewritten.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from planexs.core.TrialStateError import TrialStateError
@@ -231,6 +232,40 @@ class TestLookingUpATrial:
         history.transition(0, TrialState.abandoned)
 
         assert history.get(0).state is TrialState.abandoned
+
+    @pytest.mark.parametrize("integer", [np.int64, np.int32, np.uint8])
+    def test_an_integer_of_numpy_names_the_same_trial(self, integer: type) -> None:
+        history = History()
+        history.add({"x": 0.25})
+        second = history.add({"x": 0.75})
+
+        assert history.get(integer(1)) is second
+        moved = history.transition(integer(1), TrialState.abandoned)
+
+        assert type(moved.id) is int
+        assert moved.id == 1
+        assert history.get(1) is moved
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            np.bool_(False),
+            np.float64(0.0),
+            np.int64(1),
+            np.int64(-1),
+            np.array(0),
+            np.array([0]),
+        ],
+        ids=["bool", "float", "too large", "negative", "0-d array", "array"],
+    )
+    def test_what_numpy_does_not_call_an_integer_in_range_names_no_trial(
+        self, bad: object
+    ) -> None:
+        history = History()
+        history.add({"x": 0.5})
+
+        with pytest.raises(TrialStateError, match="no trial with the id"):
+            history.get(bad)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("bad", [-1, 1, 99, True, 0.0, "0", None])
     def test_an_id_that_names_no_trial_is_refused_with_the_ids_there_are(

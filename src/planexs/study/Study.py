@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ConfigError import ConfigError
@@ -12,7 +14,7 @@ from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.core.toResolvedConfig import toResolvedConfig
 from planexs.core.validateConfig import validateConfig
 from planexs.domain.Observation import Observation
-from planexs.domain.ObservationError import ObservationError
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
@@ -21,6 +23,8 @@ from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.resolvePolicy import resolvePolicy
 from planexs.study.History import History
+
+SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
 
 class Study:
@@ -33,7 +37,7 @@ class Study:
 
     1. checks that the goal fits the problem (`AbstractGoal.validateAgainst`): the outcomes it
        names exist and are of a suitable kind;
-    2. reads the runtime settings and the seed;
+    2. reads the runtime settings, the settings of the parameterization check and the seed;
     3. resolves the policy. When the caller gives none, the goal's recipes are tried in order
        of preference and the first whose components are compatible with the problem and the
        goal is taken (`chooseRecipe`), and a recipe that is not compatible is skipped, never
@@ -68,14 +72,22 @@ class Study:
     not raise for a legal change; if one does, its error reaches the caller and the change
     stays recorded, because the history is never rewritten.
 
-    Making trials (ask, attach) is a separate roadmap task.
+    **Data gathered outside the study** enters with `attach` (specification 5.4, FR3): a
+    parameterization with what was measured, or with why nothing was, becomes a new trial
+    that is already completed or failed. The parameterization is checked against the problem,
+    with the tolerances of `parameterization_check`, and the observation against the
+    outcomes. Attaching never touches another trial, so replicates are trials of their own. A
+    caller who has a result for a suggestion but lost its id finds it with `findPending` and
+    reports it by id.
+
+    Making pending trials (ask) is a separate roadmap task.
 
     **The seed** feeds every random stream of the study through the derivation of `RngTree`
     (specification 3.7, 5.11). When none is given, entropy is drawn from the operating system,
     and `seed` returns it, so that it can be recorded and the study can be rebuilt.
 
     A study is built with keywords after the first two arguments:
-    `Study(problem, goal, policy=..., seed=..., runtime=...)`.
+    `Study(problem, goal, policy=..., seed=..., runtime=..., parameterization_check=...)`.
 
     Args:
         problem: What can be varied and what is measured.
@@ -89,11 +101,16 @@ class Study:
         runtime: The precision, the device and the determinism of the study: a
             `RuntimeConfig`, or a mapping that validates as one. `None` means the defaults of
             `RuntimeConfig`.
+        parameterization_check: The tolerances with which the study checks a
+            parameterization against the problem: a `ParameterizationCheckConfig`, or a
+            mapping that validates as one. `None` means its defaults.
 
     Attributes:
         problem: The problem of the study.
         goal: The goal of the study.
         runtime: The runtime settings, with every default filled in.
+        parameterization_check: The tolerances of the parameterization check, with every
+            default filled in.
         seed: The study seed: the one given, or the entropy drawn when none was.
         policy: The policy, built from its resolved configuration.
         recipe_position: Where the recipe that produced the policy stands among the goal's
@@ -112,14 +129,16 @@ class Study:
         policy: Mapping[str, Any] | ComponentConfig | None = None,
         seed: int | None = None,
         runtime: RuntimeConfig | Mapping[str, Any] | None = None,
+        parameterization_check: ParameterizationCheckConfig | Mapping[str, Any] | None = None,
     ) -> None:
         """Builds the study: validates the goal, resolves the policy and creates it.
 
         Raises:
-            ConfigError: if `problem` is not a `Problem`, `goal` not a goal, `policy` or
-                `runtime` not a mapping or a configuration, the goal does not fit the problem,
-                the seed is not a non-negative integer, or the policy or the runtime settings
-                do not validate. The message names the field and a way to fix it.
+            ConfigError: if `problem` is not a `Problem`, `goal` not a goal, `policy`,
+                `runtime` or `parameterization_check` not a mapping or a configuration, the
+                goal does not fit the problem, the seed is not a non-negative integer, or the
+                policy or one of the settings does not validate. The message names the field
+                and a way to fix it.
             CompatibilityError: if the policy that was given, or every recipe of the goal when
                 none was, has a need that no participant meets. The message lists every unmet
                 need, who has it and which registered components would meet it.
@@ -134,7 +153,20 @@ class Study:
             "build it from a registered goal, such as `OptimizeGoal(...)`",
         )
         goal.validateAgainst(problem)
-        settings = _runtimeSettings(runtime)
+        settings = _settings(
+            RuntimeConfig,
+            runtime,
+            field="runtime",
+            label="the runtime settings",
+            example="{'dtype': 'float32'}",
+        )
+        check = _settings(
+            ParameterizationCheckConfig,
+            parameterization_check,
+            field="parameterization_check",
+            label="the parameterization check settings",
+            example="{'constraint_tolerance': 1e-4}",
+        )
         self._random_sources = RngTree(seed)
 
         if policy is None:
@@ -156,6 +188,7 @@ class Study:
         self._problem = problem
         self._goal = goal
         self._runtime = settings
+        self._parameterization_check = check
         self._resolved_policy = resolved
         self._recipe_position = position
         self._policy: AbstractPolicy[Any] = resolved.entry.builder(
@@ -178,6 +211,12 @@ class Study:
         """The runtime settings, with every default filled in (a stored value: cheap,
         snake_case)."""
         return self._runtime
+
+    @property
+    def parameterization_check(self) -> ParameterizationCheckConfig:
+        """The tolerances of the parameterization check, with every default filled in (a
+        stored value: cheap, snake_case)."""
+        return self._parameterization_check
 
     @property
     def seed(self) -> int:
@@ -249,9 +288,6 @@ class Study:
                 `fail`.
         """
         self._requireMove(trial_id, TrialState.completed)
-        _requireMapping(values, "values")
-        if noise_std is not None:
-            _requireMapping(noise_std, "noise_std")
         observation = Observation.create(self._problem.outcomes, values, noise_std)
         return self._move(trial_id, TrialState.completed, observation=observation)
 
@@ -291,6 +327,94 @@ class Study:
             TrialStateError: if no trial has this id, or the trial is not pending.
         """
         return self._move(trial_id, TrialState.abandoned)
+
+    def attach(
+        self,
+        parameters: Mapping[str, object],
+        values: Mapping[str, object] | None = None,
+        *,
+        noise_std: Mapping[str, object] | None = None,
+        reason: str | None = None,
+    ) -> Trial:
+        """Records an evaluation that was made outside the study, as a new trial.
+
+        Give `values` for an evaluation that measured the outcomes, which makes a completed
+        trial, or `reason` for one that produced nothing, which makes a failed trial: one of
+        the two, never both. The parameterization is checked against the problem and the
+        observation against its outcomes, as for `tell`. The history version grows by one and
+        the policy is told of a new trial (`trialChanged` with no previous state).
+
+        Every call makes a new trial with a new id, so the same parameterization can be
+        attached several times (replicates). It never completes a pending trial, even one
+        with the same parameters: to report a suggestion, `tell` or `fail` it by its id, and
+        `findPending` gives the id back.
+
+        Args:
+            parameters: Parameter name to value, legal for the problem
+                (`Problem.validateParameterization`). It is stored as given: a computed
+                (derived) parameter that is left out is not filled in, and one that is given
+                is checked for its type and not recomputed.
+            values: Maps outcome name to the observed value, as in `tell`.
+            noise_std: Maps outcome name to the known standard deviation of its value, as in
+                `tell`. Only with `values`.
+            reason: Why the evaluation failed. Must not be blank.
+
+        Returns:
+            The new trial, completed or failed.
+
+        Raises:
+            ConfigError: if both or neither of `values` and `reason` are given, `noise_std`
+                comes without `values`, or `reason` is not a non-blank string.
+            ParameterizationError: if the parameterization is not legal for the problem.
+            ObservationError: if `values` or `noise_std` is not a mapping, or the observation
+                does not match the outcomes.
+            OutcomeValueError: if a value is not legal for the kind of its outcome.
+        """
+        _requireOneReport(values, noise_std, reason)
+        self._problem.validateParameterization(parameters, self._parameterization_check)
+        if values is None:
+            _requireReason(reason)
+            trial = self._history.add(parameters, state=TrialState.failed, reason=reason)
+        else:
+            observation = Observation.create(self._problem.outcomes, values, noise_std)
+            trial = self._history.add(
+                parameters, state=TrialState.completed, observation=observation
+            )
+        self._policy.trialChanged(trial, None)
+        return trial
+
+    def findPending(self, parameters: Mapping[str, object]) -> Trial | None:
+        """The pending trial with exactly these parameters, for a caller who lost its id.
+
+        Exactly means the same names with equal values, with no tolerance: give them as the
+        trial holds them, computed (derived) parameters included if it has them. Equal numbers
+        are equal whatever their type (`2` and `2.0`). When several pending trials have these
+        parameters, the one made first is returned, so that telling it and asking again gives
+        the next.
+
+        It reads the history and changes nothing.
+
+        Args:
+            parameters: Parameter name to value, legal for the problem.
+
+        Returns:
+            The oldest pending trial with these parameters, or `None` when there is none.
+
+        Raises:
+            ParameterizationError: if the parameterization is not legal for the problem, so
+                that a misspelled name is reported and not mistaken for a trial that is not
+                there.
+        """
+        self._problem.validateParameterization(parameters, self._parameterization_check)
+        wanted = dict(parameters)
+        return next(
+            (
+                trial
+                for trial in self._history.trials()
+                if trial.state is TrialState.pending and dict(trial.parameters) == wanted
+            ),
+            None,
+        )
 
     def resolvedPolicyConfig(self) -> dict[str, Any]:
         """The resolved configuration of the policy: complete and JSON-compatible.
@@ -376,29 +500,6 @@ def _requireInstance(value: object, expected: type, name: str, how: str) -> None
         )
 
 
-def _requireMapping(value: object, name: str) -> None:
-    """Checks that what `tell` was given by outcome name is a mapping.
-
-    `Observation.create` expects one: without this check a bare number would raise a
-    `TypeError`, and an empty value that is not a mapping would be read as no noise at all.
-
-    Args:
-        value: The argument.
-        name: The name of the argument, for the error.
-
-    Raises:
-        ObservationError: if `value` is not a mapping.
-    """
-    if not isinstance(value, Mapping):
-        raise ObservationError(
-            f"A study needs the {name} of an observation to be a mapping from outcome name "
-            f"to number, but got {type(value).__name__}.",
-            component="study",
-            field_path=name,
-            suggestion="give a mapping with the outcome names as keys, such as {'y': 0.5}",
-        )
-
-
 def _requireReason(reason: object) -> None:
     """Checks the reason of a failure, so that a bad one is a planexs error that names it
     and not the validation error of the trial record.
@@ -414,17 +515,59 @@ def _requireReason(reason: object) -> None:
             f"A failed trial needs a reason that is a non-blank string, but got {reason!r}.",
             component="study",
             field_path="reason",
-            suggestion="say why the evaluation produced no observation, or use `abandon` to "
-            "withdraw a trial that was not evaluated",
+            suggestion="say why the evaluation produced no observation (a pending trial that "
+            "was never evaluated is withdrawn with `abandon`)",
         )
 
 
-def _runtimeSettings(runtime: RuntimeConfig | Mapping[str, Any] | None) -> RuntimeConfig:
-    """Reads the runtime settings of a study, with every default filled in.
+def _requireOneReport(values: object, noise_std: object, reason: object) -> None:
+    """Checks that `attach` was told one thing: what was measured, or why nothing was.
 
     Args:
-        runtime: The settings, a `RuntimeConfig`, a mapping that validates as one, or `None`
-            for the defaults.
+        values: The measured values, or `None`.
+        noise_std: Their noise standard deviations, or `None`.
+        reason: Why the evaluation failed, or `None`.
+
+    Raises:
+        ConfigError: if both or neither of `values` and `reason` are given, or `noise_std`
+            comes without `values`.
+    """
+    if (values is None) == (reason is None):
+        given = "neither" if values is None else "both"
+        raise ConfigError(
+            "Attached data needs either the values that were measured or the reason why "
+            f"nothing was, but got {given}.",
+            component="study",
+            field_path="values",
+            suggestion="give `values` for a completed trial, or `reason` for a failed one",
+        )
+    if values is None and noise_std is not None:
+        raise ConfigError(
+            "A noise standard deviation describes a measured value, and a failed evaluation "
+            "has none.",
+            component="study",
+            field_path="noise_std",
+            suggestion="leave `noise_std` out, or give the `values` that were measured",
+        )
+
+
+def _settings(
+    schema: type[SettingsT],
+    given: SettingsT | Mapping[str, Any] | None,
+    *,
+    field: str,
+    label: str,
+    example: str,
+) -> SettingsT:
+    """Reads one group of settings of a study, with every default filled in.
+
+    Args:
+        schema: The configuration schema of the group.
+        given: The settings, an instance of `schema`, a mapping that validates as one, or
+            `None` for the defaults.
+        field: The name of the argument of the study, for the error.
+        label: What the settings are, as an error names them.
+        example: A mapping that would be accepted, for the suggestion.
 
     Returns:
         The settings.
@@ -433,17 +576,16 @@ def _runtimeSettings(runtime: RuntimeConfig | Mapping[str, Any] | None) -> Runti
         ConfigError: if it is neither, or the mapping does not validate (the message names the
             field, for example `dtype`).
     """
-    if runtime is None:
-        return RuntimeConfig()
-    if isinstance(runtime, RuntimeConfig):
-        return runtime
-    if isinstance(runtime, Mapping):
-        return validateConfig(RuntimeConfig, runtime, label="the runtime settings")
+    if given is None:
+        return schema()
+    if isinstance(given, schema):
+        return given
+    if isinstance(given, Mapping):
+        return validateConfig(schema, given, label=label)
     raise ConfigError(
-        f"The runtime settings of a study must be a RuntimeConfig or a mapping, but got "
-        f"{type(runtime).__name__}.",
+        f"{label[0].upper()}{label[1:]} of a study must be a {schema.__name__} or a mapping, "
+        f"but got {type(given).__name__}.",
         component="study",
-        field_path="runtime",
-        suggestion="give a mapping such as {'dtype': 'float32'}, or leave it out for the "
-        "defaults",
+        field_path=field,
+        suggestion=f"give a mapping such as {example}, or leave it out for the defaults",
     )

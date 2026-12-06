@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from numbers import Integral
 from typing import Any
 
 from pydantic import JsonValue
@@ -76,7 +77,8 @@ class History:
         """The trial with an id, in its current state.
 
         Args:
-            trial_id: The id the history assigned.
+            trial_id: The id the history assigned. An integer of another library, such as a
+                `numpy.int64` read from an array or a data frame, names the same trial.
 
         Returns:
             The trial.
@@ -182,8 +184,9 @@ class History:
         Raises:
             TrialStateError: if no trial has this id.
         """
+        # `Integral` holds the integers of numpy, and neither its booleans nor its arrays.
         known = (
-            isinstance(trial_id, int)
+            isinstance(trial_id, Integral)
             and not isinstance(trial_id, bool)
             and 0 <= trial_id < len(self._trials)
         )
@@ -200,4 +203,4 @@ class History:
                 suggestion="use the id of a trial of this study, as it was returned when the "
                 "trial was made",
             )
-        return trial_id
+        return int(trial_id)

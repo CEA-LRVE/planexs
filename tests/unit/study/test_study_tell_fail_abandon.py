@@ -15,6 +15,7 @@ import math
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pytest
 from study_fakes import composed, continuous, maximize, problemOf
 
@@ -374,6 +375,15 @@ class TestTheTrialThatIsNamed:
 
         assert (moved.id, moved.state) == (1, TARGETS[operation])
         assert study.trials() == (before[0], moved, before[2])
+
+    @pytest.mark.parametrize("operation", list(OPERATIONS))
+    def test_a_numpy_integer_names_it_too(self, operation: str) -> None:
+        study = studyWith(3)
+
+        moved = OPERATIONS[operation](study, np.int64(1))
+
+        assert (moved.id, moved.state) == (1, TARGETS[operation])
+        assert study.trials()[1] is moved
 
 
 class TestIllegalMoves:
