@@ -405,13 +405,56 @@ class TestRealTree:
         for number in named:
             assert adrs[number].status == "Superseded by ADR-0009", adrs[number].label
 
-    @pytest.mark.parametrize("number", [3, 9, 10, 11, 12, 13])
+    @pytest.mark.parametrize("number", [3, 9, 10, 11, 12, 13, 14])
     def test_an_adr_written_in_full_is_a_live_record_and_therefore_complete(
         self, number: int
     ) -> None:
         adr = {a.number: a for a in loadAdrs(REPO_ROOT / "docs" / "adr")}[number]
         assert not adr.is_historical, f"{adr.label} is still a stub or superseded"
         assert set(TEMPLATE_SECTIONS) <= set(adr.sections)
+
+    def test_adr_0014_supersedes_the_stub_adr_0004_and_its_label_is_clean(self) -> None:
+        # P8-01: ADR-0004 was a stub that was never written. Its status line says that it is
+        # superseded (its text is untouched), and its navigation label no longer says "to
+        # write". The generic check skips the label of a superseded ADR, so it is tested here.
+        adrs = {adr.number: adr for adr in loadAdrs(REPO_ROOT / "docs" / "adr")}
+        named = {int(n) for n in _ADR_ID.findall(adrs[14].header["Supersedes"])}
+        assert named == {4}
+        assert adrs[4].status == "Superseded by ADR-0014"
+        mkdocs = (REPO_ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+        labels = navigationLabels(mkdocs)
+        assert "to write" not in labels[adrs[4].file_name].lower()
+        assert adrs[14].file_name in labels
+
+    def test_adr_0014_table_lists_the_fields_of_the_snapshot_document_in_order(self) -> None:
+        # P8-01 records the document of specification 5.11, and P8-02 builds the `Snapshot`
+        # model from the table of ADR-0014. The table is part of what a saved study means, so
+        # a change to it (a field added, renamed or removed) is a new ADR and a new format
+        # version with its migration, and this test is what makes the change visible.
+        adr = {a.number: a for a in loadAdrs(REPO_ROOT / "docs" / "adr")}[14]
+        fields = [
+            match.group(1)
+            for line in adr.lines
+            if (match := re.match(r"^\| `([a-z_]+)` \|", line))
+        ]
+        assert fields == [
+            "format_version",
+            "name",
+            "problem",
+            "goal",
+            "policy",
+            "analyses",
+            "stopping",
+            "runtime",
+            "parameterization_check",
+            "recipe_position",
+            "trials",
+            "history_version",
+            "ask_count",
+            "component_states",
+            "reproducibility",
+            "manifest",
+        ]
 
     def test_adr_0012_transition_table_lists_every_pair_of_states_and_its_legality(
         self,

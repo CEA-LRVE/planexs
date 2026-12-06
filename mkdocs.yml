@@ -14,7 +14,7 @@ nav:
       - "ADR-0001: Hybrid Ax + BoTorch architecture": adr/0001-hybrid-ax-botorch-architecture.md
       - "ADR-0002: uv over setuptools": adr/0002-uv-over-setuptools.md
       - "ADR-0003: Pydantic domain models": adr/0003-pydantic-domain-models.md
-      - "ADR-0004: JSON persistence format (to write)": adr/0004-json-persistence-format.md
+      - "ADR-0004: JSON persistence format": adr/0004-json-persistence-format.md
       - "ADR-0005: Escape hatches to Ax and BoTorch": adr/0005-escape-hatches-to-ax-and-botorch.md
       - "ADR-0006: NonlinearConstraint forces custom layer": adr/0006-nonlinear-constraint-forces-custom-layer.md
       - "ADR-0007: The acquisition layer fits its own surrogate": adr/0007-acquisition-layer-fits-its-own-surrogate.md
@@ -24,6 +24,7 @@ nav:
       - "ADR-0011: Policy values, resolved configuration and seeds": adr/0011-policy-values-resolved-configuration-and-seeds.md
       - "ADR-0012: Outcomes, trials and observations": adr/0012-outcomes-trials-and-observations.md
       - "ADR-0013: Goals, policies and recipes": adr/0013-goals-policies-and-recipes.md
+      - "ADR-0014: Snapshot format v2": adr/0014-snapshot-format-v2.md
   - Changelog: changelogs/CHANGELOG.md
 
 # mkdocstrings-based API reference generation (from docstrings, section 3's

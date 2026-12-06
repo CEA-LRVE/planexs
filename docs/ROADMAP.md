@@ -1335,12 +1335,14 @@ Replace the snapshot that wrapped Ax's own state by the document of specificatio
 
 ### P8-01. ADR-0014: snapshot format v2
 
-**Size:** S | **Needs:** P1-01 | **Spec:** 5.11 | **Status:** todo
+**Size:** S | **Needs:** P1-01 | **Spec:** 5.11 | **Status:** done
 
 **Do.** Record the snapshot document: format version; problem; goal; resolved policy, analysis and stopping configuration; full trial history; ask counter; reproducibility metadata; component manifest; opaque component states. Options considered: keep wrapping Ax's state (rejected by ADR-0009), a SQL store (later, behind the repository kind). ADR-0004 (JSON persistence format) is a stub that was never written: set its status line to 'Superseded by ADR-0014' and remove 'to write' from its navigation label.
 
 **Done when.**
 - [ ] ADR complete and in the navigation; ADR-0004's status line and navigation label updated.
+
+**Note.** Decisions taken by this task, for the owner's review. (1) The document goes beyond the list of specification 5.11 in four places, each an application of a rule of the specification and not a conflict with it: `runtime` and `parameterization_check` (3.4: a study stores its whole resolved configuration), `history_version` (it cannot be derived from the trials, and a policy sees it), `recipe_position` (the question that ADR-0013 left open, kept as information so that `describe()` works after a load) and a `name` that may be `null`. If you want section 5.11 to list them, that is an edit of the specification. (2) `format_version` starts at 1: the "v2" of the title names the second design of the snapshot, and the 0.1.0 document has no version field. (3) The reproducibility record is written when the study is built and carried unchanged through save and load, so it describes the creating environment. `ReproducibilityMetadata` gains `seed_entropy` and its `random_seed` becomes optional (the seed the caller gave). (4) Specific rules that P8-03 and P8-07 must follow: `json_v1` writes atomically and refuses non-finite numbers and duplicate keys, and a document never causes a plugin to be imported. (5) Findings, not changed here: `Study` has no `name` yet (P8-07 adds it, since 5.11 puts the study name in the snapshot), and it does not capture the reproducibility record when it is built. The status of the ADR is Accepted, following ADR-0011 to ADR-0013, because the card names no open decision: D-2 is only cited, and the format does not depend on its answer.
 
 ### P8-02. Snapshot document model
 
