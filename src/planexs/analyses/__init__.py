@@ -32,6 +32,13 @@ Whether the surrogate can be trusted about what it has not seen is `loo_cross_va
 completed trial predicted from all the others, its standardized residual and the empirical
 coverage at configured levels. It returns a `LooCrossValidationResult` of
 `OutcomeCrossValidation` records, which hold `HeldOutPoint`s.
+What the surrogate predicts on a grid or a slice is `prediction_grid_v1` (`PredictionGrid`,
+with its settings in `PredictionGridConfig` and `PredictionAxisConfig`): the chosen
+parameters vary along the axes, the others are held at a configured value or their default,
+and the mean and standard deviation of each outcome come back at every point, with the space
+they describe. It returns a `PredictionGridResult` of `GridAxis`, `FixedParameter` and
+`OutcomeGrid` records, and builds its points with `gridAxisLevels`, `resolveFixedParameters`
+and `gridParameterizations`.
 """
 
 from planexs.analyses import (
@@ -40,6 +47,7 @@ from planexs.analyses import (
     LevelSetEstimate,
     LooCrossValidation,
     ParameterImportance,
+    PredictionGrid,
     analysisRegistry,
 )
 
@@ -49,5 +57,6 @@ __all__ = [
     "LevelSetEstimate",
     "LooCrossValidation",
     "ParameterImportance",
+    "PredictionGrid",
     "analysisRegistry",
 ]
