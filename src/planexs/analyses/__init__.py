@@ -27,12 +27,18 @@ settings in `ParameterImportanceConfig`): the first-order and total-order Sobol 
 searched parameter for each outcome, from the posterior mean, by Saltelli's scheme
 (`saltelliMatrices`, `sobolIndices`). It returns a `ParameterImportanceResult` of
 `OutcomeImportance` records.
+Whether the surrogate can be trusted about what it has not seen is `loo_cross_validation_v1`
+(`LooCrossValidation`, with its settings in `LooCrossValidationConfig`): for an exact GP, each
+completed trial predicted from all the others, its standardized residual and the empirical
+coverage at configured levels. It returns a `LooCrossValidationResult` of
+`OutcomeCrossValidation` records, which hold `HeldOutPoint`s.
 """
 
 from planexs.analyses import (
     BestObserved,
     BestPosteriorMean,
     LevelSetEstimate,
+    LooCrossValidation,
     ParameterImportance,
     analysisRegistry,
 )
@@ -41,6 +47,7 @@ __all__ = [
     "BestObserved",
     "BestPosteriorMean",
     "LevelSetEstimate",
+    "LooCrossValidation",
     "ParameterImportance",
     "analysisRegistry",
 ]
