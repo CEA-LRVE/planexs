@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from snapshot_cases import fullSnapshot
+from snapshot_cases import loadableSnapshot
 
 from planexs.core.ConfigError import ConfigError
 from planexs.core.resolveComponent import resolveComponent
@@ -43,7 +43,7 @@ class TestTheMedium:
         config = MemoryRepositoryConfig()
         first, second = MemoryRepository(config), MemoryRepository(config)
 
-        first.save(fullSnapshot())
+        first.save(loadableSnapshot())
 
         assert first.load().name == "reactor study"
         with pytest.raises(ConfigError, match="nothing has been saved"):
@@ -54,8 +54,8 @@ class TestTheMedium:
 
     def test_a_refused_save_leaves_the_document_that_was_stored(self) -> None:
         repository = memory()
-        repository.save(fullSnapshot(name="before"))
-        broken = fullSnapshot(name="after")
+        repository.save(loadableSnapshot(name="before"))
+        broken = loadableSnapshot(name="after")
         broken.goal["objectives"][0]["weight"] = math.inf  # type: ignore[index]
 
         with pytest.raises(ConfigError, match="not a finite number"):
@@ -71,7 +71,7 @@ class TestItIsTheTestDoubleOfTheFile:
         file = JsonRepository(JsonRepositoryConfig(path=str(tmp_path / "study.json")))
         kept = memory()
         for repository in (file, kept):
-            repository.save(fullSnapshot())
+            repository.save(loadableSnapshot())
         return file.readDocument(), kept.readDocument()
 
     def test_the_plain_documents_are_equal(self, tmp_path: Path) -> None:
@@ -82,8 +82,8 @@ class TestItIsTheTestDoubleOfTheFile:
     def test_the_loaded_snapshots_are_equal(self, tmp_path: Path) -> None:
         file = JsonRepository(JsonRepositoryConfig(path=str(tmp_path / "study.json")))
         kept = memory()
-        file.save(fullSnapshot())
-        kept.save(fullSnapshot())
+        file.save(loadableSnapshot())
+        kept.save(loadableSnapshot())
 
         assert kept.load() == file.load()
 
@@ -101,7 +101,7 @@ class TestItIsTheTestDoubleOfTheFile:
         # memory repository does as well: a test that kept the tuple would pass where a file
         # fails.
         repository = memory()
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert isinstance(repository.readDocument()["trials"], list)
         assert isinstance(repository.load().trials, tuple)
@@ -109,7 +109,7 @@ class TestItIsTheTestDoubleOfTheFile:
     def test_a_number_that_is_not_finite_is_refused_as_the_file_refuses_it(
         self, tmp_path: Path
     ) -> None:
-        bad = fullSnapshot()
+        bad = loadableSnapshot()
         bad.goal["objectives"][0]["weight"] = math.nan  # type: ignore[index]
         file = JsonRepository(JsonRepositoryConfig(path=str(tmp_path / "study.json")))
         errors = []
@@ -126,7 +126,7 @@ class TestItIsTheTestDoubleOfTheFile:
     def test_a_document_that_the_model_refuses_is_refused_with_the_same_field_path(
         self, tmp_path: Path
     ) -> None:
-        document = fullSnapshot().model_dump(mode="json")
+        document = loadableSnapshot().model_dump(mode="json")
         document["trials"][1]["state"] = "finished"
 
         class Seeded(MemoryRepository):

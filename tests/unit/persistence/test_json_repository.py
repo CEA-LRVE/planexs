@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from snapshot_cases import fullSnapshot
+from snapshot_cases import loadableSnapshot
 
 from planexs.core.ConfigError import ConfigError
 from planexs.core.resolveComponent import resolveComponent
@@ -51,7 +51,7 @@ class TestTheFile:
     def test_it_is_utf_8_json_indented_by_two_spaces_with_a_final_newline(
         self, target: Path
     ) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         text = target.read_bytes().decode("utf-8")
 
@@ -60,12 +60,12 @@ class TestTheFile:
         assert json.loads(text)["format_version"] == 1
 
     def test_it_is_pretty_printed_and_not_one_line(self, target: Path) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert len(target.read_text(encoding="utf-8").splitlines()) > 100
 
     def test_the_fields_are_in_the_order_of_the_document(self, target: Path) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert list(json.loads(target.read_text(encoding="utf-8"))) == [
             "format_version",
@@ -89,12 +89,12 @@ class TestTheFile:
     def test_it_has_no_carriage_return_so_that_it_is_the_same_on_every_platform(
         self, target: Path
     ) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert b"\r" not in target.read_bytes()
 
     def test_text_that_is_not_ascii_is_written_as_typed(self, target: Path) -> None:
-        repositoryAt(target).save(fullSnapshot(name="réacteur Å, 反応"))
+        repositoryAt(target).save(loadableSnapshot(name="réacteur Å, 反応"))
 
         raw = target.read_bytes()
 
@@ -102,14 +102,14 @@ class TestTheFile:
         assert b"\\u" not in raw
 
     def test_a_128_bit_integer_is_written_as_an_exact_json_integer(self, target: Path) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert f'"seed_entropy": {2**127 + 987654321},' in target.read_text(encoding="utf-8")
 
     def test_a_plain_json_reader_can_read_it(self, target: Path) -> None:
         # No library of planexs is needed to read the file: that is what "human-inspectable"
         # and "data" mean.
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         document = json.loads(target.read_text(encoding="utf-8"))
 
@@ -119,40 +119,40 @@ class TestTheFile:
     def test_the_directory_holds_that_one_file_and_nothing_else(
         self, tmp_path: Path, target: Path
     ) -> None:
-        repositoryAt(target).save(fullSnapshot())
-        repositoryAt(target).save(fullSnapshot(name="second"))
+        repositoryAt(target).save(loadableSnapshot())
+        repositoryAt(target).save(loadableSnapshot(name="second"))
 
         assert listing(tmp_path) == ["study.json"]
 
 
 class TestReadingAFile:
     def test_a_file_that_pydantic_wrote_is_read(self, target: Path) -> None:
-        target.write_text(fullSnapshot().model_dump_json(indent=2), encoding="utf-8")
+        target.write_text(loadableSnapshot().model_dump_json(indent=2), encoding="utf-8")
 
         assert repositoryAt(target).load().name == "reactor study"
 
     def test_a_file_whose_fields_are_in_another_order_is_read(self, target: Path) -> None:
-        document = json.loads(fullSnapshot().model_dump_json())
+        document = json.loads(loadableSnapshot().model_dump_json())
         reordered = {key: document[key] for key in reversed(document)}
         target.write_text(json.dumps(reordered), encoding="utf-8")
 
         assert repositoryAt(target).load().ask_count == 6
 
     def test_a_file_with_windows_line_endings_is_read(self, target: Path) -> None:
-        text = fullSnapshot().model_dump_json(indent=2).replace("\n", "\r\n")
+        text = loadableSnapshot().model_dump_json(indent=2).replace("\n", "\r\n")
         target.write_bytes(text.encode("utf-8"))
 
         assert repositoryAt(target).load().name == "reactor study"
 
     def test_a_file_with_white_space_around_it_is_read(self, target: Path) -> None:
         target.write_text(
-            "\n\n  " + fullSnapshot().model_dump_json() + "\n\n\n", encoding="utf-8"
+            "\n\n  " + loadableSnapshot().model_dump_json() + "\n\n\n", encoding="utf-8"
         )
 
         assert repositoryAt(target).load().name == "reactor study"
 
     def test_reading_leaves_the_file_as_it_was(self, target: Path) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
         before = (target.read_bytes(), target.stat().st_mtime_ns)
 
         repositoryAt(target).load()
@@ -163,7 +163,7 @@ class TestReadingAFile:
         self, target: Path
     ) -> None:
         # The file is the medium: the repository object holds nothing but where it is.
-        repositoryAt(target).save(fullSnapshot(name="shared"))
+        repositoryAt(target).save(loadableSnapshot(name="shared"))
 
         assert repositoryAt(target).load().name == "shared"
 
@@ -173,7 +173,7 @@ class TestReadingAFile:
         monkeypatch.chdir(tmp_path)
         repository = repositoryAt("relative.json")
 
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert (tmp_path / "relative.json").exists()
         assert repository.load().name == "reactor study"
@@ -238,7 +238,7 @@ class TestACorruptedFile:
 
     @pytest.mark.parametrize("kind", CORRUPTIONS)
     def test_it_raises_a_config_error_with_the_path(self, target: Path, kind: str) -> None:
-        valid = fullSnapshot().model_dump_json(indent=2)
+        valid = loadableSnapshot().model_dump_json(indent=2)
         assert json.loads(valid)  # the starting point is a valid document
         target.write_bytes(corrupt(kind, valid))
 
@@ -252,7 +252,7 @@ class TestACorruptedFile:
     @pytest.mark.parametrize("kind", CORRUPTIONS)
     def test_the_file_is_left_as_it_was(self, target: Path, kind: str) -> None:
         # A failed load never repairs, truncates or removes what it could not read.
-        damaged = corrupt(kind, fullSnapshot().model_dump_json(indent=2))
+        damaged = corrupt(kind, loadableSnapshot().model_dump_json(indent=2))
         target.write_bytes(damaged)
 
         with pytest.raises(ConfigError):
@@ -294,7 +294,7 @@ class TestACorruptedFile:
     def test_a_truncated_file_gives_the_line_and_column_of_the_break(
         self, target: Path
     ) -> None:
-        text = fullSnapshot().model_dump_json(indent=2)
+        text = loadableSnapshot().model_dump_json(indent=2)
         target.write_text(text[: len(text) // 2], encoding="utf-8")
 
         with pytest.raises(ConfigError, match=r"line \d+, column \d+") as caught:
@@ -304,7 +304,7 @@ class TestACorruptedFile:
 
     def test_a_duplicate_key_names_the_key(self, target: Path) -> None:
         target.write_text(
-            fullSnapshot()
+            loadableSnapshot()
             .model_dump_json()
             .replace('"ask_count":6', '"ask_count":6,"ask_count":9'),
             encoding="utf-8",
@@ -314,7 +314,7 @@ class TestACorruptedFile:
             repositoryAt(target).load()
 
     def test_a_file_that_is_not_a_snapshot_names_the_field(self, target: Path) -> None:
-        document = json.loads(fullSnapshot().model_dump_json())
+        document = json.loads(loadableSnapshot().model_dump_json())
         document["trials"][3]["state"] = "finished"
         target.write_text(json.dumps(document), encoding="utf-8")
 
@@ -330,7 +330,7 @@ class TestACorruptedFile:
     ) -> None:
         # Whatever is wrong with the file, a caller that catches `ConfigError` catches it.
         for kind in CORRUPTIONS:
-            target.write_bytes(corrupt(kind, fullSnapshot().model_dump_json(indent=2)))
+            target.write_bytes(corrupt(kind, loadableSnapshot().model_dump_json(indent=2)))
             try:
                 repositoryAt(target).load()
             except ConfigError:
@@ -345,7 +345,7 @@ class TestLoadingRunsNoCode:
         marker = tmp_path / "pwned"
         payload = f"__import__('pathlib').Path({str(marker)!r}).write_text('x')"
         target.write_text(
-            fullSnapshot(name=payload).model_dump_json(indent=2), encoding="utf-8"
+            loadableSnapshot(name=payload).model_dump_json(indent=2), encoding="utf-8"
         )
 
         loaded = repositoryAt(target).load()
@@ -374,14 +374,14 @@ class TestLoadingRunsNoCode:
 
 class TestAFailedSaveLeavesTheOldFile:
     def seeded(self, target: Path) -> bytes:
-        repositoryAt(target).save(fullSnapshot(name="old"))
+        repositoryAt(target).save(loadableSnapshot(name="old"))
         return target.read_bytes()
 
     def test_a_number_that_is_not_finite_is_refused_before_the_file_is_touched(
         self, tmp_path: Path, target: Path
     ) -> None:
         old = self.seeded(target)
-        snapshot = fullSnapshot(name="new")
+        snapshot = loadableSnapshot(name="new")
         snapshot.goal["objectives"][0]["weight"] = math.nan  # type: ignore[index]
 
         with pytest.raises(ConfigError) as caught:
@@ -403,7 +403,7 @@ class TestAFailedSaveLeavesTheOldFile:
         monkeypatch.setattr(os, "fsync", diskFull)
 
         with pytest.raises(ConfigError) as caught:
-            repositoryAt(target).save(fullSnapshot(name="new"))
+            repositoryAt(target).save(loadableSnapshot(name="new"))
 
         assert str(target) in caught.value.message
         assert "No space left on device" in caught.value.message
@@ -422,7 +422,7 @@ class TestAFailedSaveLeavesTheOldFile:
         monkeypatch.setattr(os, "replace", refused)
 
         with pytest.raises(ConfigError, match="Permission denied") as caught:
-            repositoryAt(target).save(fullSnapshot(name="new"))
+            repositoryAt(target).save(loadableSnapshot(name="new"))
 
         assert str(target) in caught.value.message
         assert target.read_bytes() == old
@@ -440,7 +440,7 @@ class TestAFailedSaveLeavesTheOldFile:
         monkeypatch.setattr(os, "replace", interrupted)
 
         with pytest.raises(KeyboardInterrupt):
-            repositoryAt(target).save(fullSnapshot(name="new"))
+            repositoryAt(target).save(loadableSnapshot(name="new"))
 
         assert target.read_bytes() == old
         assert listing(tmp_path) == ["study.json"]
@@ -454,7 +454,7 @@ class TestAFailedSaveLeavesTheOldFile:
         monkeypatch.setattr(os, "fsync", diskFull)
 
         with pytest.raises(ConfigError):
-            repositoryAt(target).save(fullSnapshot())
+            repositoryAt(target).save(loadableSnapshot())
 
         assert listing(tmp_path) == []
 
@@ -484,7 +484,7 @@ class TestAFailedSaveLeavesTheOldFile:
         monkeypatch.setattr(os, "replace", spy)
         monkeypatch.setattr(os, "fsync", sync)
 
-        repositoryAt(target).save(fullSnapshot(name="new"))
+        repositoryAt(target).save(loadableSnapshot(name="new"))
 
         assert calls == ["fsync", "replace"]  # the text is on disk before it is moved in
         assert seen["target"] == old
@@ -506,8 +506,8 @@ class TestAFailedSaveLeavesTheOldFile:
 
         monkeypatch.setattr(os, "replace", spy)
 
-        repositoryAt(target).save(fullSnapshot())
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert len(names) == 2 and names[0] != names[1]
 
@@ -525,7 +525,7 @@ class TestAFailedSaveLeavesTheOldFile:
         occupied.write_text("someone else's file", encoding="utf-8")
 
         with pytest.raises(ConfigError, match="File exists"):
-            repositoryAt(target).save(fullSnapshot(name="new"))
+            repositoryAt(target).save(loadableSnapshot(name="new"))
 
         assert occupied.read_text(encoding="utf-8") == "someone else's file"
         assert target.read_bytes() == old
@@ -538,7 +538,7 @@ class TestWhereTheFileIs:
         target = tmp_path / "missing" / "study.json"
 
         with pytest.raises(ConfigError) as caught:
-            repositoryAt(target).save(fullSnapshot())
+            repositoryAt(target).save(loadableSnapshot())
 
         assert str(target) in caught.value.message
         assert caught.value.suggestion is not None
@@ -552,7 +552,7 @@ class TestWhereTheFileIs:
         directory.mkdir()
 
         with pytest.raises(ConfigError, match="Cannot write") as caught:
-            repositoryAt(directory).save(fullSnapshot())
+            repositoryAt(directory).save(loadableSnapshot())
 
         assert str(directory) in caught.value.message
         assert directory.is_dir() and listing(directory) == []
@@ -566,7 +566,7 @@ class TestWhereTheFileIs:
         link = tmp_path / "link.json"
         link.symlink_to(real)
 
-        repositoryAt(link).save(fullSnapshot(name="through the link"))
+        repositoryAt(link).save(loadableSnapshot(name="through the link"))
 
         assert link.is_symlink() and link.resolve() == real
         assert json.loads(real.read_text(encoding="utf-8"))["name"] == "through the link"
@@ -581,7 +581,7 @@ class TestPermissions:
         reference = tmp_path / "reference.txt"
         reference.write_text("x", encoding="utf-8")
 
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
 
         assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
 
@@ -589,10 +589,10 @@ class TestPermissions:
     def test_a_file_that_is_replaced_keeps_its_permissions(
         self, target: Path, mode: int
     ) -> None:
-        repositoryAt(target).save(fullSnapshot())
+        repositoryAt(target).save(loadableSnapshot())
         target.chmod(mode)
 
-        repositoryAt(target).save(fullSnapshot(name="second"))
+        repositoryAt(target).save(loadableSnapshot(name="second"))
 
         assert stat.S_IMODE(target.stat().st_mode) == mode
 

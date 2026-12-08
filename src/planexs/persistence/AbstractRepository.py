@@ -10,6 +10,9 @@ from pydantic import ValidationError
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.configErrors import toConfigError
+from planexs.persistence.checkEnvironment import checkEnvironment
+from planexs.persistence.checkManifest import checkManifest
+from planexs.persistence.LoadedSnapshot import LoadedSnapshot
 from planexs.persistence.Snapshot import Snapshot
 
 ConfigT = TypeVar("ConfigT", bound=ComponentConfig)
@@ -36,16 +39,17 @@ class AbstractRepository(ABC, Generic[ConfigT]):
       the way (an integer of any size is exact).
     - **A clear error.** A medium that cannot be read or written, or whose document is not a
       valid snapshot, raises `ConfigError` with a message that names the medium (for a file,
-      its path).
+      its path). A document that names a component that is not registered raises
+      `RegistryError` that names the component and, when known, its plugin.
 
     A subclass provides three things: `location`, which names the medium for messages, and
     the two plain-data steps `writeDocument` and `readDocument`. They deal in the JSON form of
     the document (a mapping of plain values) and not in the `Snapshot` model, because a
     document has to be read as plain data first: whatever must happen to it before it is
     validated as a `Snapshot` (the check of the manifest, the migrations of an older format)
-    works on that data, and happens once, here, for every repository. `save` and `load` are
-    the entry points, and they are not overridden: they convert between the model and the
-    plain data, in the same way for every medium.
+    works on that data, and happens once, here, for every repository. `save`, `load` and
+    `loadWithReport` are the entry points, and they are not overridden: they convert between
+    the model and the plain data, and check the document, in the same way for every medium.
 
     The registry entry's builder is `fromConfig`, as for every kind that makes an object from
     a validated configuration.
@@ -130,6 +134,9 @@ class AbstractRepository(ABC, Generic[ConfigT]):
     def load(self) -> Snapshot:
         """Loads the stored snapshot.
 
+        It is `loadWithReport` without the report: a difference of environment is logged at
+        `WARNING` all the same.
+
         Returns:
             The snapshot that was saved: the same document, read back.
 
@@ -138,9 +145,38 @@ class AbstractRepository(ABC, Generic[ConfigT]):
                 not a valid snapshot (an unknown or missing field, a wrong type, a version
                 that this planexs does not read). The message gives the path of each
                 offending field.
+            RegistryError: if the document names a component that is not registered here
+                (specification 5.11). The message lists every such component, each with its
+                plugin when known.
+        """
+        return self.loadWithReport().snapshot
+
+    def loadWithReport(self) -> LoadedSnapshot:
+        """Loads the stored snapshot, and says how the environment differs from the one that
+        created it.
+
+        The document is read as plain data, and then, in this order: its manifest is checked
+        against the registries (`checkManifest`, so that every missing component is reported
+        together, before anything is built), it is validated as a `Snapshot`, and the versions
+        of the libraries and the plugins it was created with are compared with the installed
+        ones (`checkEnvironment`). A difference of version is logged at `WARNING` and returned,
+        and never stops the load.
+
+        Returns:
+            The snapshot, and the differences of environment, as data.
+
+        Raises:
+            ConfigError: if nothing is stored, the medium cannot be read, or the document is
+                not a valid snapshot. The message gives the path of each offending field.
+            RegistryError: if the document names a component that is not registered here. The
+                message lists every such component, each with its plugin when known.
         """
         document = self.readDocument()
+        checkManifest(document, where=self.location)
         try:
-            return Snapshot.model_validate(document)
+            snapshot = Snapshot.model_validate(document)
         except ValidationError as error:
             raise toConfigError(error, label=self.location, schema=Snapshot) from error
+        return LoadedSnapshot(
+            snapshot=snapshot, environment_differences=checkEnvironment(snapshot)
+        )

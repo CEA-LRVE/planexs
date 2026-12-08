@@ -149,13 +149,35 @@ def fullSnapshot(**changes: Any) -> Snapshot:
     return Snapshot(**fields)
 
 
+#: The components that `problem()` uses, which every process that has imported the domain has
+#: registered: the manifest that a snapshot of that problem can be loaded with anywhere.
+LOADABLE_MANIFEST = (
+    ManifestEntry(kind="constraint", name="linear", plugin=None),
+    ManifestEntry(kind="outcome_kind", name="binary", plugin=None),
+    ManifestEntry(kind="outcome_kind", name="continuous", plugin=None),
+    ManifestEntry(kind="parameter", name="choice", plugin=None),
+    ManifestEntry(kind="parameter", name="range", plugin=None),
+)
+
+
+def loadableSnapshot(**changes: Any) -> Snapshot:
+    """`fullSnapshot` with a manifest that a process can load: components of the domain only.
+
+    The manifest of `fullSnapshot` names components that no registry of a test holds (the
+    acquisition of a plugin, an outcome kind of a made-up version), as the model tests need
+    it to, and loading checks the manifest against the registries. A test that saves a
+    snapshot and loads it back uses this one.
+    """
+    return fullSnapshot(**{"manifest": list(LOADABLE_MANIFEST), **changes})
+
+
 def canonicalSnapshot() -> Snapshot:
-    """The full snapshot as validation builds it: the document of `fullSnapshot` read back.
+    """The loadable snapshot as validation builds it: its document read back.
 
     `Real`, `Integer` and `Categorical` are conveniences that build a `Range` or a `Choice`
     of their own class, and a document is read back into the `Range` and the `Choice` that the
     registry builds. A model of one class is not equal to a model of the other, so a snapshot
-    that went through a document is `==` to this one and not to `fullSnapshot()`, whose
+    that went through a document is `==` to this one and not to `loadableSnapshot()`, whose
     document is the same.
     """
-    return Snapshot.model_validate_json(fullSnapshot().model_dump_json())
+    return Snapshot.model_validate_json(loadableSnapshot().model_dump_json())

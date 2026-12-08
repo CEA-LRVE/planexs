@@ -14,7 +14,7 @@ from typing import Any, Literal
 import pytest
 from pydantic import Field
 from repository_fakes import RecordingRepository, defineFake, fakeConfig
-from snapshot_cases import fullSnapshot
+from snapshot_cases import loadableSnapshot
 
 import planexs.persistence  # noqa: F401
 from planexs.core.ComponentConfig import ComponentConfig
@@ -125,12 +125,12 @@ class TestFromAConfigurationToARepository:
         resolved = resolveComponent(repositoryRegistry(), {"type": "plugin_v1"})
 
         repository = resolved.entry.builder(resolved.config)
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert isinstance(repository, AbstractRepository)
         assert repository.config is resolved.config
         assert repository.load().model_dump(mode="json") == (
-            fullSnapshot().model_dump(mode="json")
+            loadableSnapshot().model_dump(mode="json")
         )
 
     def test_the_resolved_configuration_has_every_default_written_out(

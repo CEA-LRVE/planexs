@@ -15,28 +15,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from snapshot_cases import canonicalSnapshot, fullSnapshot
+from repository_cases import KINDS, build
+from snapshot_cases import canonicalSnapshot, loadableSnapshot
 
 from planexs.core.ConfigError import ConfigError
-from planexs.core.resolveComponent import resolveComponent
 from planexs.domain.Observation import Observation
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
 from planexs.persistence.AbstractRepository import AbstractRepository
-from planexs.persistence.repositoryRegistry import repositoryRegistry
 from planexs.persistence.Snapshot import Snapshot
-
-KINDS = ["json_v1", "memory_v1"]
-
-
-def build(kind: str, directory: Path) -> AbstractRepository[Any]:
-    """The repository of `kind`, made from its configuration through the registry."""
-    settings: dict[str, Any] = {"type": kind}
-    if kind == "json_v1":
-        settings["path"] = str(directory / "study.json")
-    resolved = resolveComponent(repositoryRegistry(), settings)
-    repository: AbstractRepository[Any] = resolved.entry.builder(resolved.config)
-    return repository
 
 
 @pytest.fixture(params=KINDS)
@@ -50,7 +37,7 @@ def documentOf(snapshot: Snapshot) -> dict[str, Any]:
 
 def smallestSnapshot() -> Snapshot:
     """A snapshot with every optional thing absent and every collection empty."""
-    return fullSnapshot(
+    return loadableSnapshot(
         name=None,
         analyses=(),
         stopping=(),
@@ -67,7 +54,7 @@ class TestARoundTrip:
     def test_a_full_snapshot_is_loaded_back_as_the_same_document(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
 
         repository.save(snapshot)
 
@@ -76,14 +63,14 @@ class TestARoundTrip:
     def test_what_is_loaded_is_equal_to_the_snapshot_that_validation_builds(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert repository.load() == canonicalSnapshot()
 
     def test_a_snapshot_that_was_loaded_is_loaded_back_equal(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
         first = repository.load()
 
         repository.save(first)
@@ -94,7 +81,7 @@ class TestARoundTrip:
     def test_every_field_of_the_document_survives(
         self, repository: AbstractRepository[Any], name: str
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert getattr(repository.load(), name) == getattr(canonicalSnapshot(), name)
 
@@ -113,14 +100,14 @@ class TestARoundTrip:
     def test_a_128_bit_seed_entropy_is_exact(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert repository.load().reproducibility.seed_entropy == 2**127 + 987654321
 
     def test_the_time_of_creation_is_the_same_instant_in_utc(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
 
         repository.save(snapshot)
 
@@ -131,7 +118,7 @@ class TestARoundTrip:
     def test_text_that_is_not_ascii_survives(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        snapshot = fullSnapshot(name="réacteur Å, 反応 °C")
+        snapshot = loadableSnapshot(name="réacteur Å, 反応 °C")
 
         repository.save(snapshot)
 
@@ -140,7 +127,7 @@ class TestARoundTrip:
     def test_a_float_is_exact(self, repository: AbstractRepository[Any]) -> None:
         # Repeated saving must not drift a number: the shortest text that reads back exactly.
         value = 0.1 + 0.2
-        snapshot = fullSnapshot(
+        snapshot = loadableSnapshot(
             trials=(
                 Trial(
                     id=0,
@@ -172,7 +159,7 @@ class TestARoundTrip:
             )
             for position in range(count)
         )
-        snapshot = fullSnapshot(trials=trials, history_version=count, ask_count=count)
+        snapshot = loadableSnapshot(trials=trials, history_version=count, ask_count=count)
 
         repository.save(snapshot)
 
@@ -185,8 +172,8 @@ class TestSavingAgain:
     def test_a_second_save_replaces_the_first(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot(name="first", ask_count=6))
-        repository.save(fullSnapshot(name="second", ask_count=9))
+        repository.save(loadableSnapshot(name="first", ask_count=6))
+        repository.save(loadableSnapshot(name="second", ask_count=9))
 
         loaded = repository.load()
 
@@ -195,7 +182,7 @@ class TestSavingAgain:
     def test_a_smaller_snapshot_leaves_nothing_of_a_larger_one(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
         repository.save(smallestSnapshot())
 
         loaded = repository.load()
@@ -206,29 +193,29 @@ class TestSavingAgain:
     def test_saving_the_same_snapshot_twice_changes_nothing(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
         first = documentOf(repository.load())
 
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert documentOf(repository.load()) == first
 
     def test_loading_does_not_change_what_is_stored(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         first = documentOf(repository.load())
         second = documentOf(repository.load())
 
-        assert first == second == documentOf(fullSnapshot())
+        assert first == second == documentOf(loadableSnapshot())
 
 
 class TestNothingIsShared:
     def test_changing_the_snapshot_after_the_save_does_not_change_what_is_stored(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
         repository.save(snapshot)
 
         snapshot.goal["type"] = "changed after the save"
@@ -241,7 +228,7 @@ class TestNothingIsShared:
     def test_changing_a_loaded_snapshot_does_not_change_the_next_load(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
         loaded = repository.load()
 
         loaded.goal["type"] = "changed after the load"
@@ -249,7 +236,7 @@ class TestNothingIsShared:
         assert repository.load().goal["type"] == "optimize"
 
     def test_two_loads_are_two_objects(self, repository: AbstractRepository[Any]) -> None:
-        repository.save(fullSnapshot())
+        repository.save(loadableSnapshot())
 
         assert repository.load() is not repository.load()
         assert repository.load().goal is not repository.load().goal
@@ -279,7 +266,7 @@ class TestANumberThatJsonCannotHold:
     """
 
     def withNonFinite(self, value: float) -> Snapshot:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
         # The model refuses the number when it is built, so it is put in after, as a bug in the
         # code that made the snapshot would put it there.
         snapshot.goal["objectives"][0]["weight"] = value  # type: ignore[index]
@@ -301,7 +288,7 @@ class TestANumberThatJsonCannotHold:
     def test_the_document_that_was_stored_before_is_still_there(
         self, repository: AbstractRepository[Any]
     ) -> None:
-        repository.save(fullSnapshot(name="before"))
+        repository.save(loadableSnapshot(name="before"))
 
         with pytest.raises(ConfigError):
             repository.save(self.withNonFinite(math.nan))

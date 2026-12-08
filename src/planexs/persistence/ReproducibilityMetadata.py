@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from planexs.persistence.installedVersion import installedVersion
 
 #: Packages whose installed version is recorded in `library_versions` so a
 #: reloaded study can flag a mismatch against the environment it was created
@@ -135,12 +136,7 @@ class ReproducibilityMetadata(BaseModel):
         Returns:
             The record, stamped with the current time.
         """
-        library_versions: dict[str, str] = {}
-        for package_name in TRACKED_PACKAGES:
-            try:
-                library_versions[package_name] = version(package_name)
-            except PackageNotFoundError:
-                library_versions[package_name] = "not installed"
+        library_versions = {package: installedVersion(package) for package in TRACKED_PACKAGES}
         return ReproducibilityMetadata(
             seed_entropy=random_seed,
             random_seed=random_seed,

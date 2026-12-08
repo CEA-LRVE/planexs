@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 from repository_fakes import RecordingRepository, fakeConfig
-from snapshot_cases import canonicalSnapshot, fullSnapshot
+from snapshot_cases import canonicalSnapshot, loadableSnapshot
 
 from planexs.core.ConfigError import ConfigError
 from planexs.persistence.AbstractRepository import AbstractRepository
@@ -32,7 +32,7 @@ def repository() -> RecordingRepository:
 
 def storedDocument() -> dict[str, Any]:
     """The JSON document of the full snapshot, as plain data: what a medium holds."""
-    return copy.deepcopy(json.loads(fullSnapshot().model_dump_json()))  # type: ignore[no-any-return]
+    return copy.deepcopy(json.loads(loadableSnapshot().model_dump_json()))  # type: ignore[no-any-return]
 
 
 class TestTheContract:
@@ -89,7 +89,7 @@ class TestTheConfiguration:
 
 class TestSave:
     def test_it_hands_the_plain_json_form_of_the_snapshot_to_the_medium(self) -> None:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
         medium = repository()
 
         medium.save(snapshot)
@@ -100,7 +100,7 @@ class TestSave:
     def test_what_it_hands_over_is_plain_data_and_not_models(self) -> None:
         medium = repository()
 
-        medium.save(fullSnapshot())
+        medium.save(loadableSnapshot())
 
         # `json.dumps` takes plain values only: a model or a datetime would make it fail.
         json.dumps(medium.stored, allow_nan=False)
@@ -109,7 +109,7 @@ class TestSave:
     def test_a_128_bit_entropy_is_handed_over_as_an_exact_integer(self) -> None:
         medium = repository()
 
-        medium.save(fullSnapshot())
+        medium.save(loadableSnapshot())
 
         assert medium.stored is not None
         assert medium.stored["reproducibility"]["seed_entropy"] == 2**127 + 987654321
@@ -117,7 +117,7 @@ class TestSave:
     def test_it_does_not_read_the_medium(self) -> None:
         medium = repository()
 
-        medium.save(fullSnapshot())
+        medium.save(loadableSnapshot())
 
         assert "readDocument" not in medium.calls
 
@@ -127,22 +127,22 @@ class TestSave:
                 raise ConfigError("Cannot write the refusing repository: no space left.")
 
         with pytest.raises(ConfigError, match="no space left"):
-            Refusing(CONFIG()).save(fullSnapshot())
+            Refusing(CONFIG()).save(loadableSnapshot())
 
 
 class TestLoad:
     def test_a_saved_snapshot_is_loaded_back_as_the_same_document(self) -> None:
-        snapshot = fullSnapshot()
+        snapshot = loadableSnapshot()
         medium = repository()
         medium.save(snapshot)
 
         assert medium.load().model_dump(mode="json") == snapshot.model_dump(mode="json")
 
     def test_a_snapshot_that_was_loaded_once_is_loaded_back_equal(self) -> None:
-        # `fullSnapshot` uses the `Real` convenience class, which reads back as a `Range`: the
+        # The snapshot uses the `Real` convenience class, which reads back as a `Range`: the
         # first load is the same document, and from then on the models are equal too.
         medium = repository()
-        medium.save(fullSnapshot())
+        medium.save(loadableSnapshot())
         loaded = medium.load()
 
         medium.save(loaded)

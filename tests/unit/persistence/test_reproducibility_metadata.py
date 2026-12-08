@@ -192,7 +192,7 @@ class TestCaptureCurrentEnvironment:
             return importlib.metadata.version(name)
 
         monkeypatch.setattr(
-            "planexs.persistence.ReproducibilityMetadata.version", versionWithoutBotorch
+            "planexs.persistence.installedVersion.version", versionWithoutBotorch
         )
 
         metadata = ReproducibilityMetadata.captureCurrentEnvironment(0)
