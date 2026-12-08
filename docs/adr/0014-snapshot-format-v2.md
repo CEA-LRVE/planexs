@@ -273,9 +273,9 @@ What it gives up:
 
 1. [x] Record the decision, set the status line of ADR-0004 to "Superseded by ADR-0014" and
    remove "to write" from its navigation label, and list ADR-0014 in the navigation (P8-01).
-2. [ ] Snapshot model and the extended reproducibility record (P8-02).
-3. [ ] Repository kind with `json_v1` and `memory_v1` (P8-03).
-4. [ ] Manifest and environment check (P8-04), and the migration framework (P8-05).
+2. [x] Snapshot model and the extended reproducibility record (P8-02).
+3. [x] Repository kind with `json_v1` and `memory_v1` (P8-03).
+4. [x] Manifest and environment check (P8-04), and the migration framework (P8-05).
 5. [ ] State of a component in the snapshot (P8-06).
 6. [ ] `Study.save` and `Study.load`, with the study name, the reproducibility record captured
    at construction and the resolved default analyses (P8-07, with P7-11).

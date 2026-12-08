@@ -22,6 +22,7 @@ from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConf
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
+from planexs.persistence.formatVersion import CURRENT_FORMAT_VERSION
 from planexs.persistence.ManifestEntry import ManifestEntry
 from planexs.persistence.ReproducibilityMetadata import ReproducibilityMetadata
 
@@ -81,9 +82,12 @@ class Snapshot(BaseModel):
     save.
 
     Attributes:
-        format_version: The version of the layout of this document, a positive integer.
-            Its first value is 1. A change to the structure of the document, or to the
-            serialized form of a stored domain object, raises it and ships with a migration.
+        format_version: The version of the layout of this document, a positive integer. Its
+            first value is 1, and it is always `CURRENT_FORMAT_VERSION`: this model describes
+            the layout of that version, so a document of another one is migrated to it when it
+            is loaded (`MigrationRegistry`) and is never validated as it is. A change to the
+            structure of the document, or to the serialized form of a stored domain object,
+            raises it and ships with a migration.
         name: The name the caller gave the study, or `None` when the caller gave none. Not
             blank when it is given.
         problem: The search space and the outcomes.
@@ -127,6 +131,29 @@ class Snapshot(BaseModel):
     component_states: dict[str, JsonValue]
     reproducibility: ReproducibilityMetadata
     manifest: tuple[ManifestEntry, ...]
+
+    @field_validator("format_version")
+    @classmethod
+    def _isTheCurrentVersion(cls, value: int) -> int:
+        """Checks that the version is the one whose layout this model describes.
+
+        Args:
+            value: The format version.
+
+        Returns:
+            The version, unchanged.
+
+        Raises:
+            ValueError: if it is not the current format version. A snapshot of another version
+                would be saved as a document that the next load migrates a second time.
+        """
+        if value != CURRENT_FORMAT_VERSION:
+            raise ValueError(
+                f"must be {CURRENT_FORMAT_VERSION}, the format version of this release of "
+                "planexs; an older document is migrated when it is loaded, and a newer one "
+                "is refused"
+            )
+        return value
 
     @field_validator("name")
     @classmethod

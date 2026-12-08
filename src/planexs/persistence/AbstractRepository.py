@@ -12,6 +12,7 @@ from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.configErrors import toConfigError
 from planexs.persistence.checkEnvironment import checkEnvironment
 from planexs.persistence.checkManifest import checkManifest
+from planexs.persistence.defaultMigrations import defaultMigrations
 from planexs.persistence.LoadedSnapshot import LoadedSnapshot
 from planexs.persistence.Snapshot import Snapshot
 
@@ -155,23 +156,29 @@ class AbstractRepository(ABC, Generic[ConfigT]):
         """Loads the stored snapshot, and says how the environment differs from the one that
         created it.
 
-        The document is read as plain data, and then, in this order: its manifest is checked
-        against the registries (`checkManifest`, so that every missing component is reported
-        together, before anything is built), it is validated as a `Snapshot`, and the versions
-        of the libraries and the plugins it was created with are compared with the installed
-        ones (`checkEnvironment`). A difference of version is logged at `WARNING` and returned,
-        and never stops the load.
+        The document is read as plain data, and then, in this order: it is brought to the
+        current format version if it is older (the migrations, in memory: the stored document
+        is not rewritten), its manifest is checked against the registries (`checkManifest`, so
+        that every missing component is reported together, before anything is built), it is
+        validated as a `Snapshot`, and the versions of the libraries and the plugins it was
+        created with are compared with the installed ones (`checkEnvironment`). A difference of
+        version is logged at `WARNING` and returned, and never stops the load. The migrations
+        come first because they may change the layout that the later steps read, and because a
+        document of a newer format is better refused for its version than reported for a
+        manifest that this release cannot read.
 
         Returns:
             The snapshot, and the differences of environment, as data.
 
         Raises:
             ConfigError: if nothing is stored, the medium cannot be read, or the document is
-                not a valid snapshot. The message gives the path of each offending field.
+                not a valid snapshot. The message gives the path of each offending field. A
+                document of a newer format version than this planexs reads, or of one that is
+                not migrated any more, is refused with both versions named.
             RegistryError: if the document names a component that is not registered here. The
                 message lists every such component, each with its plugin when known.
         """
-        document = self.readDocument()
+        document = defaultMigrations().migrate(self.readDocument(), where=self.location)
         checkManifest(document, where=self.location)
         try:
             snapshot = Snapshot.model_validate(document)

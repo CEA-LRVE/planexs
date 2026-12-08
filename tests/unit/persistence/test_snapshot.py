@@ -20,6 +20,7 @@ from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.Observation import Observation
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
+from planexs.persistence.formatVersion import CURRENT_FORMAT_VERSION
 from planexs.persistence.ManifestEntry import ManifestEntry
 from planexs.persistence.PluginOrigin import PluginOrigin
 from planexs.persistence.Snapshot import Snapshot
@@ -209,9 +210,43 @@ class TestTheFormatVersion:
         with pytest.raises(ValidationError, match="format_version"):
             Snapshot(**built)
 
-    @pytest.mark.parametrize("version", [1, 2, 17])
-    def test_a_positive_integer_is_accepted(self, version: int) -> None:
-        assert fullSnapshot(format_version=version).format_version == version
+    def test_the_current_version_is_accepted(self) -> None:
+        assert fullSnapshot(format_version=CURRENT_FORMAT_VERSION).format_version == (
+            CURRENT_FORMAT_VERSION
+        )
+
+    @pytest.mark.parametrize(
+        "other", [CURRENT_FORMAT_VERSION + 1, CURRENT_FORMAT_VERSION + 16]
+    )
+    def test_a_version_that_is_not_the_current_one_is_refused_and_says_what_to_expect(
+        self, other: int
+    ) -> None:
+        # The model describes the layout of one version: a document of another one is migrated
+        # (or refused) before it is validated, and a snapshot of another version would be
+        # saved as a document that the next load migrates a second time.
+        with pytest.raises(ValidationError) as caught:
+            Snapshot.model_validate(document(format_version=other))
+
+        (error,) = caught.value.errors()
+        assert error["loc"] == ("format_version",)
+        assert error["msg"] == (
+            f"Value error, must be {CURRENT_FORMAT_VERSION}, the format version of this "
+            "release of planexs; an older document is migrated when it is loaded, and a newer "
+            "one is refused"
+        )
+
+    def test_an_older_version_than_the_current_one_is_refused_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Once the version has been raised, a snapshot that says it is of the version before
+        # has the layout of the current one, and would be migrated a second time on load.
+        older, current = document(format_version=2), document(format_version=3)
+        monkeypatch.setattr("planexs.persistence.Snapshot.CURRENT_FORMAT_VERSION", 3)
+
+        with pytest.raises(ValidationError, match="must be 3"):
+            Snapshot.model_validate(older)
+
+        assert Snapshot.model_validate(current).format_version == 3
 
     @pytest.mark.parametrize("bad", [0, -1, None, "1", 1.0, 1.5, True, [1]])
     def test_anything_else_is_refused(self, bad: object) -> None:
