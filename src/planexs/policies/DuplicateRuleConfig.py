@@ -28,8 +28,8 @@ class DuplicateRuleConfig(BaseModel):
     is not in any registry, because one rule with one meaning is not a seam (specification
     3.10), like `FeasibleSamplingConfig`. A policy holds it under the name `duplicates`, and
     it is frozen: a value that has been checked does not change afterwards. The composed
-    policy applies it in its design phase (roadmap task P6-03), and says in its own words, in
-    the model phase (P6-04), whether it applies there too.
+    policy applies it in its design phase (roadmap task P6-03) and not in its model phase
+    (P6-04): `ModelPhase` says why, and what remains open.
 
     When a draw lands on a duplicate the policy draws again, from a new stream, for the
     points that are still missing, up to `max_redraws` times, and raises an error if the draws

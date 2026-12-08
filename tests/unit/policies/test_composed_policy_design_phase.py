@@ -360,17 +360,20 @@ class TestThePhaseTagIsDesign:
 
         assert [s.metadata["design"] for s in suggestions] == ["random_v1"] * 3
 
-    def test_until_the_model_phase_exists_the_phase_is_design_whatever_the_history(
+    def test_below_model_phase_start_the_phase_is_design_whatever_else_the_history_holds(
         self, kinds: KindTable
     ) -> None:
-        # Staged (roadmap task P6-03): the switch at `model_phase_start` arrives with P6-04.
+        # Roadmap task P6-04 replaced the staged behaviour (the design whatever the history)
+        # by the switch at `model_phase_start`: nine completed trials are still too few for a
+        # start of ten, so the points still come from the design. The switch itself is tested
+        # in `test_composed_policy_model_phase`.
         problem = constrainedProblem()
         completed = [
             trialIn(TrialState.completed, i, None, x=1.0 + i, y=5.0, n=3, kind="a")
             for i in range(9)
         ]
 
-        suggestions = build(problem, model_phase_start=3).suggest(
+        suggestions = build(problem, model_phase_start=10).suggest(
             viewOf(problem, completed), 2
         )
 

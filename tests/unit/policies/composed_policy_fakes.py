@@ -96,7 +96,7 @@ def defineFakeOptimizer(
     class FakeSearch(AbstractOptimizer[Any]):
         """An optimizer that is only ever configured, never run."""
 
-        def optimizePoints(self, context: OptimizerContext, n: int) -> Tensor:
+        def maximize(self, context: OptimizerContext, n: int) -> Tensor:
             raise AssertionError("the configuration tests never search")
 
     return FakeSearch

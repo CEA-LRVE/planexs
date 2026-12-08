@@ -49,8 +49,10 @@ class ComposedPolicyConfig(ComponentConfig):
     them, since no other part of a study defines where those settings live (roadmap task
     P6-09 builds the study and may move them there).
 
-    The design phase is implemented (roadmap task P6-03): until the model phase exists
-    (P6-04) the policy always suggests from the design.
+    Both phases are implemented (roadmap tasks P6-03 and P6-04): the policy suggests from the
+    design until `model_phase_start` trials are completed, and from the surrogate, the
+    acquisition and the optimizer after that, falling back to the design while the surrogate
+    cannot be fitted.
 
     Attributes:
         type: The registered name, always `"composed_v1"`.
