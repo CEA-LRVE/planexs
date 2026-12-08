@@ -374,7 +374,10 @@ class BayesianOptimizer:
         instance._objective = snapshot.objective
         instance._trials = list(snapshot.trials)
         instance._reproducibility = snapshot.reproducibility
-        instance._random_seed = snapshot.reproducibility.random_seed
+        # The entropy, not `random_seed`: the record's `random_seed` may be `None` (a new
+        # study that was given no seed), whereas this study always had exactly one seed,
+        # which is also its entropy.
+        instance._random_seed = snapshot.reproducibility.seed_entropy
         instance._acquisition_strategy = AlphaAcquisitionStrategy()
         instance._asks_since_tell = 0
         instance._own_model_cache = None

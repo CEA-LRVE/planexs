@@ -9,6 +9,7 @@ real `AxBackend.exportState()` would have produced.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,6 +48,7 @@ def _snapshot() -> LegacyStudySnapshot:
             ),
         ],
         reproducibility=ReproducibilityMetadata(
+            seed_entropy=42,
             random_seed=42,
             library_versions={"planexs": "0.1.0"},
             created_at=datetime(2026, 9, 25, tzinfo=UTC),
@@ -95,7 +97,24 @@ class TestJsonStudyRepository:
         reloaded = JsonStudyRepository().load(path)
 
         assert reloaded.reproducibility.random_seed == 42
+        assert reloaded.reproducibility.seed_entropy == 42
         assert reloaded.reproducibility.planexs_version == "0.1.0"
+
+    def test_still_reads_a_version_0_1_0_file_that_has_no_seed_entropy(
+        self, tmp_path: Path
+    ) -> None:
+        # A file written before `seed_entropy` existed has only `random_seed`. Such a study
+        # had one seed, so it is the entropy: the legacy repository must keep reading it.
+        path = tmp_path / "study.json"
+        JsonStudyRepository().save(_snapshot(), path)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        del document["reproducibility"]["seed_entropy"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        reloaded = JsonStudyRepository().load(path)
+
+        assert reloaded.reproducibility.random_seed == 42
+        assert reloaded.reproducibility.seed_entropy == 42
 
     def test_round_trips_opaque_backend_state(self, tmp_path: Path) -> None:
         snapshot = _snapshot()

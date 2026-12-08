@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from planexs.domain.LegacyObjective import LegacyObjective
 from planexs.domain.LegacyTrial import LegacyTrial
@@ -91,3 +91,26 @@ class LegacyStudySnapshot(BaseModel):
             backend_state=backend_state,
             backend_kind=backend_kind,
         )
+
+    @field_validator("reproducibility", mode="before")
+    @classmethod
+    def _readAVersion010Record(cls, value: Any) -> Any:
+        """Reads the record of a 0.1.0 file, which has a `random_seed` and no `seed_entropy`.
+
+        Such a study had one seed, so it is also its entropy. Only this legacy class reads
+        the old form: `ReproducibilityMetadata` itself always requires the entropy, and this
+        goes with the class when roadmap task P11-03 deletes it.
+
+        Args:
+            value: The record as given: a `ReproducibilityMetadata` or the parsed JSON object.
+
+        Returns:
+            The same record, with `seed_entropy` set from `random_seed` when it was missing.
+        """
+        if (
+            isinstance(value, dict)
+            and "seed_entropy" not in value
+            and value.get("random_seed") is not None
+        ):
+            return {**value, "seed_entropy": value["random_seed"]}
+        return value
