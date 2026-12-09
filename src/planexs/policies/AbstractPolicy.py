@@ -210,9 +210,15 @@ class AbstractPolicy(ABC, Generic[ConfigT]):
         The state is opaque to the study and to the snapshot: it is kept and given back, never
         read. It is plain JSON-compatible data (dicts, lists, strings, numbers, booleans and
         `None`, with finite numbers), because a snapshot is data and loading one never
-        executes code (specification 5.11). A policy with no state of its own returns an empty
-        dictionary. State that can be rebuilt from the history, which a composed policy reads
-        from the view, is not exported: the state is what the history does not say.
+        executes code (specification 5.11), and its keys are text at every depth. State that
+        can be rebuilt from the history, which a composed policy reads from the view, is not
+        exported: the state is what the history does not say.
+
+        **An empty dictionary means that there is nothing to keep**, which is what a policy
+        with no state of its own returns. The study then stores nothing for the policy and does
+        not call `importState` when it loads, so the policy continues as one that was just
+        built. A policy that has a state must therefore not describe any value of it by an
+        empty dictionary: a queue that has been used up is `{"queue": []}`, not `{}`.
 
         Returns:
             A new dictionary that the policy does not keep a reference to, so that a caller who
@@ -224,10 +230,11 @@ class AbstractPolicy(ABC, Generic[ConfigT]):
         """Takes back a state that `exportState` gave, on a policy built from the same
         configuration.
 
-        The study calls it when it loads a snapshot, on a policy that was just built, so that
-        the policy continues as the exported one would have. It replaces whatever state the
-        policy holds. Exporting after importing gives an equal state: the round trip is exact
-        (`importState(p.exportState())` leaves `p` as it was).
+        The study calls it when it loads a snapshot that holds a state of the policy, on a
+        policy that was just built, so that the policy continues as the exported one would
+        have. It replaces whatever state the policy holds. Exporting after importing gives an
+        equal state: the round trip is exact (`importState(p.exportState())` leaves `p` as it
+        was).
 
         Args:
             state: A state that `exportState` returned, in the form it was stored in: the

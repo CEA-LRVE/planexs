@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ConfigError import ConfigError
@@ -22,7 +22,9 @@ from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.resolvePolicy import resolvePolicy
+from planexs.study.exportComponentStates import exportComponentStates
 from planexs.study.History import History
+from planexs.study.importComponentStates import importComponentStates
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -79,6 +81,12 @@ class Study:
     outcomes. Attaching never touches another trial, so replicates are trials of their own. A
     caller who has a result for a suggestion but lost its id finds it with `findPending` and
     reports it by id.
+
+    **What a component remembers** beyond the history is its own to say (specification 5.9,
+    5.11). `componentStates()` asks for it and files it under the path of the component, which
+    is what a snapshot stores; `restoreComponentStates()` gives it back to a study that has
+    just been built from the same configuration. Today the policy, at the path `policy`, is
+    the one component that can hold a state. A state is opaque to the study.
 
     Making pending trials (ask) is a separate roadmap task.
 
@@ -430,6 +438,53 @@ class Study:
             A new dictionary, so that a caller who changes it does not change the study.
         """
         return toResolvedConfig(self._resolved_policy.config)
+
+    def componentStates(self) -> dict[str, JsonValue]:
+        """The state of each component of the study that has one, by component path: what the
+        `component_states` field of a snapshot holds (specification 5.11; ADR-0014 decision
+        6).
+
+        The path is the one that keys the random stream of the component: `policy` for the
+        policy. A component that exports an empty dictionary has no state and has no entry, so
+        a study whose policy keeps none gives an empty dictionary. It reads the components
+        and changes neither them nor the study.
+
+        Returns:
+            A new dictionary of plain JSON data, as a repository would read it back.
+
+        Raises:
+            ConfigError: if a component exports something that a snapshot cannot hold. The
+                message names the component and the offending value.
+        """
+        return exportComponentStates(self._statefulComponents())
+
+    def restoreComponentStates(self, states: Mapping[str, JsonValue]) -> None:
+        """Gives the states of a snapshot back to the components of the study.
+
+        It is for a study that has just been built from the configuration that the states were
+        exported with, so that it continues as the saved one would have (specification 5.11).
+        Each state replaces what its component holds, and a component with no entry is left as
+        it is. It adds no trial, raises no version and tells the policy of no change: a state
+        already holds what its component made of the history.
+
+        Args:
+            states: The states by component path, as `componentStates` gave them and a
+                snapshot stores them.
+
+        Raises:
+            ConfigError: if a path names no component of this study (it is reported and never
+                skipped), a state is not a mapping, or a component refuses its state.
+        """
+        importComponentStates(self._statefulComponents(), states)
+
+    def _statefulComponents(self) -> dict[str, AbstractPolicy[Any]]:
+        """The components of the study that can hold a state, each under its path.
+
+        Returns:
+            The policy, at `policy`: the one kind whose contract exports and imports a state
+            (specification 6).
+        """
+        return {"policy": self._policy}
 
     def _requireMove(self, trial_id: int, target: TrialState) -> None:
         """Checks that a trial of the study can move to `target`, before what the move
