@@ -7,9 +7,11 @@ configuration of the policy and creates the policy. The study owns the history (
 an append-only list of trials with ids from a counter and a version that changes at each change
 of a trial's state. It also collects the opaque state that a component keeps, by component
 path, for the snapshot, and gives it back (`exportComponentStates`, `importComponentStates`;
-roadmap task P8-06). Roadmap Phase 6 adds the operations one task at a time: construction,
-history, tell, fail, abandon and attach are here, and ask, seeds, surrogate access and
-configuration round trips follow.
+roadmap task P8-06). It is built from a study configuration and writes one back
+(`Study.fromConfig`, `Study.toConfig`, with `StudyConfig` of the `config` layer) and describes
+what it resolved to (`Study.describe`; roadmap task P6-15). Roadmap Phase 6 adds the operations
+one task at a time: construction, history, tell, fail, abandon, attach and the configuration
+round trip are here, and ask, seeds and surrogate access follow.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.goals`,
 `planexs.policies`, `planexs.analyses`, `planexs.stopping`, `planexs.persistence` and
@@ -19,6 +21,18 @@ acquisitions and optimizers only through the policy, whose package registers the
 This layer defines no kind of component, so there is nothing to register here.
 """
 
-from planexs.study import History, Study, exportComponentStates, importComponentStates
+from planexs.study import (
+    History,
+    Study,
+    describeStudy,
+    exportComponentStates,
+    importComponentStates,
+)
 
-__all__ = ["History", "Study", "exportComponentStates", "importComponentStates"]
+__all__ = [
+    "History",
+    "Study",
+    "describeStudy",
+    "exportComponentStates",
+    "importComponentStates",
+]

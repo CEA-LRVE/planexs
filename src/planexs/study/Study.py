@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, Self, TypeVar
 
 from pydantic import BaseModel, JsonValue
 
+from planexs.config.StudyConfig import StudyConfig
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ConfigError import ConfigError
 from planexs.core.RngTree import RngTree
@@ -19,9 +20,11 @@ from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
 from planexs.goals.AbstractGoal import AbstractGoal
+from planexs.goals.goalRegistry import goalRegistry
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.resolvePolicy import resolvePolicy
+from planexs.study.describeStudy import describeStudy
 from planexs.study.exportComponentStates import exportComponentStates
 from planexs.study.History import History
 from planexs.study.importComponentStates import importComponentStates
@@ -81,6 +84,17 @@ class Study:
     outcomes. Attaching never touches another trial, so replicates are trials of their own. A
     caller who has a result for a suggestion but lost its id finds it with `findPending` and
     reports it by id.
+
+    **A study is a configuration, and a configuration is a study** (specification 5.12, FR18,
+    FR26). `toConfig()` writes the resolved configuration: the problem, the goal, the policy
+    that runs, the seed, the runtime settings and the tolerances of the parameterization check,
+    every default written out, as plain JSON-compatible data that `writeConfig` saves as JSON
+    or YAML. `Study.fromConfig` builds the study that such a mapping (or a `StudyConfig`)
+    describes, with an empty history, so `toConfig`, `fromConfig` and `toConfig` again give
+    the same configuration. `describe()` says what the study resolved to, for a reader: the
+    goal, the policy and which recipe produced it, the components nested in the policy, and
+    the capability report. The history is not part of a configuration: it is attached, or
+    told, afterwards, and the snapshot of specification 5.11 holds it.
 
     **What a component remembers** beyond the history is its own to say (specification 5.9,
     5.11). `componentStates()` asks for it and files it under the path of the component, which
@@ -438,6 +452,121 @@ class Study:
             A new dictionary, so that a caller who changes it does not change the study.
         """
         return toResolvedConfig(self._resolved_policy.config)
+
+    @classmethod
+    def fromConfig(cls, config: StudyConfig | Mapping[str, Any]) -> Self:
+        """Builds the study that a configuration describes, with an empty history
+        (specification 5.12, FR18; ADR-0011).
+
+        The configuration is a `StudyConfig`, or a mapping that validates as one: what
+        `readConfig` gives for a JSON or YAML file, or what `toConfig` wrote. It is validated
+        as a whole, so every problem is reported together with the path of its field, a
+        component named by its `type` is looked up in its registry and a nested one is
+        resolved to any depth. The goal is then built from its configuration, and the rest
+        goes to `Study` as its arguments, so the study checks it in the order its own
+        constructor documents. A configuration with no `policy` takes the first compatible
+        recipe of the goal; one that gives it is checked and never replaced (ADR-0013); one
+        with no `seed` draws it from the operating system, and `seed` says which.
+
+        Args:
+            config: The configuration of the study. A mapping is not modified.
+
+        Returns:
+            The study, with no trial.
+
+        Raises:
+            ConfigError: if `config` is not a mapping or a `StudyConfig`, does not validate
+                (an unknown field, a missing `problem` or `goal`, a goal or policy that is not
+                registered, a bad value), or the study refuses what it holds (the goal does
+                not fit the problem, a seed that is not allowed). The message names the field.
+            CompatibilityError: if the policy that was given, or every recipe of the goal when
+                none was, has a need that no participant meets.
+            RegistryError: if a component declares a capability tag that is malformed or not
+                in the vocabulary, a defect of the component.
+        """
+        parts = (
+            config
+            if isinstance(config, StudyConfig)
+            else validateConfig(StudyConfig, config, label="the study configuration")
+        )
+        goal = goalRegistry().lookup(parts.goal.type).builder(parts.goal)
+        return cls(
+            parts.problem,
+            goal,
+            policy=parts.policy,
+            seed=parts.seed,
+            runtime=parts.runtime,
+            parameterization_check=parts.parameterization_check,
+        )
+
+    def toConfig(self) -> dict[str, Any]:
+        """The resolved configuration of the study: complete and JSON-compatible
+        (specification 3.4, 5.12, FR26).
+
+        It has the keys of `StudyConfig`, in its order: `problem`, `goal`, `policy`, `seed`,
+        `runtime` and `parameterization_check`. Every default is written out and every nested
+        component is written in full with its own `type`, so the dictionary alone says what
+        runs, and a later change of a default or of a recipe in the code cannot change a study
+        that was built from it. The policy is always the one that runs, whether it was given or
+        chosen from a recipe, and the seed is always a number: the one that was given, or the
+        entropy that was drawn when none was, so that the configuration rebuilds the same
+        random streams. `json.dumps` writes it, `writeConfig` saves it as JSON or YAML, and
+        `Study.fromConfig` of it builds a study whose `toConfig` is equal to this one.
+
+        It describes the study as it was configured and says nothing of the trials: they are
+        not configuration. Which recipe produced the policy is `describe()`'s to say, and is
+        not part of the configuration, because what a study rebuilds its policy from is the
+        policy and never a reference to a recipe (ADR-0013, decision 4).
+
+        Returns:
+            A new dictionary, so that a caller who changes it does not change the study.
+        """
+        return toResolvedConfig(
+            StudyConfig(
+                problem=self._problem,
+                goal=self._goal.config,
+                policy=self._resolved_policy.config,
+                seed=self.seed,
+                runtime=self._runtime,
+                parameterization_check=self._parameterization_check,
+            )
+        )
+
+    def describe(self) -> dict[str, Any]:
+        """Says what the study resolved to, as readable data (specification 5.9, 5.12, FR26;
+        ADR-0013, decision 4).
+
+        The answer is plain JSON-compatible data, so it can be printed or written as YAML with
+        `dumpConfig`. It has the keys `goal`, `policy`, `components` and `capabilities`:
+
+        - `goal` and `policy` give the registered `type` and one-line `description` of each and
+          its resolved `config`. The policy also says where it came from: `origin` is
+          `"recipe"` when the first compatible recipe of the goal produced it and `"given"`
+          when the caller gave it, and `recipe_position` is the position of that recipe among
+          the goal's recipes, counted from 0 in the order of preference (`None` for a given
+          policy), so a number above 0 says that the recipes before it were incompatible;
+        - `components` lists the components nested in the policy, at any depth, each with its
+          `kind`, `type`, `description` and the capability tags it `needs` and `supports`;
+        - `capabilities` is the report of the compatibility check (`capabilityReport`): what
+          each participant (the problem, the goal, the policy and its components) needs and
+          supports, and for each needed tag who needs it and who supports it.
+
+        It reads the study and changes nothing. The recipe is known by the position recorded
+        when the study was built, and the recipes are not asked for again.
+
+        Returns:
+            A new dictionary.
+
+        Raises:
+            RegistryError: if a component declares a capability tag that is malformed or not
+                in the vocabulary (a defect of the component).
+        """
+        return describeStudy(
+            self._problem,
+            self._goal,
+            self._resolved_policy,
+            recipe_position=self._recipe_position,
+        )
 
     def componentStates(self) -> dict[str, JsonValue]:
         """The state of each component of the study that has one, by component path: what the
