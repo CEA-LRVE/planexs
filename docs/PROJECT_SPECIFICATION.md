@@ -197,7 +197,7 @@ These terms are canonical. Do not invent new names for the same concepts.
 | `policies` | Policy contract, composed policy, recipes, opaque built-in policies. | every layer above |
 | `persistence` | Snapshot document, repository contract and built-ins, migrations, reproducibility metadata. | `core`, `domain` |
 | `config` | Study-level configuration and its loaders. | every registry layer |
-| `study` | The `Study` facade. | `core`, `domain`, `goals`, `policies`, `analyses`, `stopping`, `persistence`, `config` |
+| `study` | The `Study` facade. | `core`, `domain`, `goals`, `surrogates`, `policies`, `analyses`, `stopping`, `persistence`, `config` |
 | `adapters` | Optional adapters to third-party systems (Ax). | planexs' public contracts, plus the third-party package |
 
 A lower layer never imports a higher one. `core` and `domain` import no machine-learning library (torch, BoTorch, GPyTorch, Ax); `adapters` are never imported by the core except through plugin discovery. The rules are checked in CI (section 10.5). Persistence holds configuration as plain JSON-compatible data, which is why it does not depend on `config`.

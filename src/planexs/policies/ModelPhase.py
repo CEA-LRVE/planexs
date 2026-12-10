@@ -208,6 +208,7 @@ class ModelPhase:
                 trials=view.trials,
                 runtime=self._runtime,
                 generator=torchGenerator(view.seedFor(_SURROGATE_PATH), self._runtime),
+                parameterization_check=view.parameterization_check,
             )
 
         return self._cache.getOrBuild(view.history_version, self._config.surrogate, fit)

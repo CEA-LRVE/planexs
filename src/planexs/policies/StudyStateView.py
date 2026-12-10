@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from planexs.core.ConfigError import ConfigError
 from planexs.core.RngTree import RngTree
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
@@ -60,6 +61,10 @@ class StudyStateView:
         ask_index: The index of the ask that this view is for, counted from 0: the number of
             asks that were made before it.
         random_sources: The random-number tree of the study.
+        parameterization_check: The tolerances with which the study checks a parameterization
+            against the problem. A policy that fits a surrogate hands them to it, so that the
+            surrogate accepts the points that the study accepted. The default is the default
+            of `ParameterizationCheckConfig`, the study's own when it is given none.
     """
 
     problem: Problem
@@ -68,6 +73,9 @@ class StudyStateView:
     history_version: int
     ask_index: int
     random_sources: RngTree
+    parameterization_check: ParameterizationCheckConfig = field(
+        default_factory=ParameterizationCheckConfig
+    )
 
     def __post_init__(self) -> None:
         """Checks the two counters, and stores the trials as a tuple, so that the history

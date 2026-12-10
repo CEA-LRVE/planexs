@@ -24,10 +24,16 @@ from planexs.goals.goalRegistry import goalRegistry
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.resolvePolicy import resolvePolicy
+from planexs.policies.StudyStateView import StudyStateView
 from planexs.study.describeStudy import describeStudy
 from planexs.study.exportComponentStates import exportComponentStates
 from planexs.study.History import History
 from planexs.study.importComponentStates import importComponentStates
+from planexs.surrogates.buildSurrogate import buildSurrogate
+from planexs.surrogates.BuildSurrogateConfig import BuildSurrogateConfig
+from planexs.surrogates.resolveSurrogateConfig import resolveSurrogateConfig
+from planexs.surrogates.Surrogate import Surrogate
+from planexs.surrogates.SurrogateCache import SurrogateCache
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -101,6 +107,23 @@ class Study:
     is what a snapshot stores; `restoreComponentStates()` gives it back to a study that has
     just been built from the same configuration. Today the policy, at the path `policy`, is
     the one component that can hold a state. A state is opaque to the study.
+
+    **The surrogate** (specification 5.6, 5.13, FR16, FR22) is reached with `surrogate()`:
+    the fitted `Surrogate` for the completed trials the study holds now. With no argument
+    it is the policy's own, and `surrogate().model` is the native BoTorch model that the
+    policy is using, never a different one: the study asks the policy for it
+    (`AbstractPolicy.surrogate`) and the policy keeps it in its cache, keyed by the history
+    version and the resolved configuration of its surrogate, so the same history gives the
+    very same object that the policy used for its last ask, and asking for it does not
+    refit. Fitting it uses the stream of the next ask, so reading the model between asks
+    never changes what the next ask suggests. With a configuration as the argument, that
+    surrogate is fitted to the study's trials instead (a different kernel, a classifier of
+    a binary outcome), through a cache of the study's own, and the policy and its cache are
+    left alone. A study whose policy has no surrogate (random search) needs that argument.
+    Too few completed trials is a `ModelNotReadyError`. The surrogate does not need a
+    study: `buildSurrogate` fits one from a problem, a configuration and a list of
+    observations. Whatever is obtained this way is outside what planexs validates or keeps
+    in sync (specification 5.13).
 
     Making pending trials (ask) is a separate roadmap task.
 
@@ -217,6 +240,8 @@ class Study:
             resolved.config, problem=problem, goal=goal, runtime=settings
         )
         self._history = History()
+        self._ask_count = 0
+        self._explicit_surrogates = SurrogateCache()
 
     @property
     def problem(self) -> Problem:
@@ -438,6 +463,71 @@ class Study:
             None,
         )
 
+    def surrogate(
+        self, config: Mapping[str, Any] | ComponentConfig | None = None
+    ) -> Surrogate:
+        """The fitted surrogate for the completed trials the study holds now.
+
+        It is a method, not a property, because the first call after a trial changes state
+        fits a model (specification 10.2). With no argument it is **the policy's
+        surrogate**: the study asks the policy for it, and `surrogate().model` is the
+        native BoTorch model that the policy is using, so a prediction made from it is the
+        model's view of the data the policy has just chosen from (specification 5.13).
+        Calling it again with no trial changed returns the same object without refitting,
+        and a study that has just made an ask gets the very surrogate that ask used. The
+        fit, when this call makes it, draws from the stream of the next ask (the one the
+        next ask would use for it), so reading the model never changes the suggestions that
+        follow, and the next ask reuses this fit.
+
+        With `config` it is a surrogate **of your choosing**, fitted to the same completed
+        trials: another kernel, an exact GP on a study driven by random search, a
+        classifier of a binary outcome. It is fitted with the runtime settings and the
+        parameterization check of the study, the default encoder settings (`EncoderConfig`)
+        and the study seed (the stream `surrogate`, not the policy's), through a cache of
+        the study's own that keeps the latest one, keyed by the history version and the
+        resolved configuration. The policy, its surrogate and its cache are not touched.
+        The same data and configuration give the same surrogate as `buildSurrogate` with
+        the study's trials.
+
+        Only completed trials are fitted (a pending, failed or abandoned trial has no
+        observation), including data that was attached from outside. Either surrogate
+        checks the points it is asked about (`Surrogate.predict`, `Surrogate.sample`) with
+        the tolerances of the study's own parameterization check, so a point that the study
+        accepted, an attached one say, can be asked about.
+
+        Args:
+            config: The configuration of the surrogate to fit: a mapping whose `type` is the
+                registered name of a surrogate (for example `{'type': 'single_task_gp_v1'}`),
+                or a validated configuration object. `None`, the default, means the policy's
+                own surrogate.
+
+        Returns:
+            The fitted surrogate, covering every outcome of the problem.
+
+        Raises:
+            ModelNotReadyError: if the study holds too few completed trials for the surrogate
+                to fit. It is not an invalid request: asking again after more trials have
+                been completed can succeed.
+            ConfigError: if `config` is neither a mapping nor a configuration, names no
+                registered surrogate or does not validate (the message carries the path of
+                the field), or if no `config` is given and the policy has no surrogate.
+            SurrogateContextError: if the trials cannot be turned into the data of a fit.
+        """
+        if config is None:
+            return self._policy.surrogate(self._stateView())
+        resolved = resolveSurrogateConfig(config)
+        trials = self._history.trials()
+        options = BuildSurrogateConfig(
+            runtime=self._runtime,
+            parameterization_check=self._parameterization_check,
+            seed=self.seed,
+        )
+        return self._explicit_surrogates.getOrBuild(
+            self._history.version,
+            resolved,
+            lambda: buildSurrogate(self._problem, resolved, trials, options),
+        )
+
     def resolvedPolicyConfig(self) -> dict[str, Any]:
         """The resolved configuration of the policy: complete and JSON-compatible.
 
@@ -614,6 +704,28 @@ class Study:
             (specification 6).
         """
         return {"policy": self._policy}
+
+    def _stateView(self) -> StudyStateView:
+        """The read-only view of the study that a policy is given, for the next ask.
+
+        It holds a copy of the history as it is now, so a trial that changes afterwards is not
+        in it, and the tolerances of the study's parameterization check, which a policy hands
+        to the surrogate it fits. Its ask index is the number of asks made so far, which is
+        the index of the ask that would come next, so a stream that the view derives is the
+        stream that the next ask would draw from.
+
+        Returns:
+            A new view.
+        """
+        return StudyStateView(
+            problem=self._problem,
+            goal=self._goal,
+            trials=self._history.trials(),
+            history_version=self._history.version,
+            ask_index=self._ask_count,
+            random_sources=self._random_sources,
+            parameterization_check=self._parameterization_check,
+        )
 
     def _requireMove(self, trial_id: int, target: TrialState) -> None:
         """Checks that a trial of the study can move to `target`, before what the move

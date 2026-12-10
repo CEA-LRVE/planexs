@@ -12,6 +12,7 @@ from torch import Tensor
 from planexs.core.ConfigError import ConfigError
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.Outcome import Outcome
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.ParameterizationError import ParameterizationError
 from planexs.domain.Problem import Problem
 from planexs.encoding.ParameterEncoding import LevelValue
@@ -94,6 +95,11 @@ class Surrogate:
             the device of the tensors that the model is given.
         outcome_names: The names of the outcomes the model covers, in the order of its
             outputs. Each must be an outcome of the problem, named once.
+        parameterization_check: The tolerances with which `predict` and `sample` check each
+            parameterization against the problem. `None` means the defaults of
+            `ParameterizationCheckConfig`. A surrogate that a study hands out has the
+            tolerances of the study, so that a point that the study accepted (an observed
+            point, say) can be asked about.
 
     Raises:
         ConfigError: if `outcome_names` is empty, names an outcome twice or one that the
@@ -111,6 +117,7 @@ class Surrogate:
         encoder: SearchSpaceEncoder,
         runtime: RuntimeConfig,
         outcome_names: Sequence[str],
+        parameterization_check: ParameterizationCheckConfig | None = None,
     ) -> None:
         """Binds the model, checking that everything fits together.
 
@@ -132,6 +139,11 @@ class Surrogate:
                 "the order of its outputs",
             )
         self._built = built
+        self._parameterization_check = (
+            ParameterizationCheckConfig()
+            if parameterization_check is None
+            else parameterization_check
+        )
         self._problem = problem
         self._encoder = encoder
         self._outcomes = outcomes
@@ -466,7 +478,9 @@ class Surrogate:
         rows: list[Tensor] = []
         for position, parameters in enumerate(points):
             try:
-                self._problem.validateParameterization(parameters)
+                self._problem.validateParameterization(
+                    parameters, self._parameterization_check
+                )
             except ParameterizationError as error:
                 raise ParameterizationError(
                     f"Parameterization {position} of {len(points)}: {error.message}",

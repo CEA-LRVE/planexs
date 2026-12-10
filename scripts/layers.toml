@@ -37,7 +37,14 @@ config = [
   "core", "domain", "encoding", "surrogates", "goals", "designs", "acquisition", "optimizers",
   "analyses", "stopping", "policies", "persistence",
 ]
-study = ["core", "domain", "goals", "policies", "analyses", "stopping", "persistence", "config"]
+# `surrogates` is there for one reason (roadmap task P6-14): `Study.surrogate()` hands the caller
+# a `Surrogate`, so the study names that type, and fits one on an explicit configuration through
+# `buildSurrogate`. It is still the policy that fits the study's own surrogate; the study reaches
+# the designs, the acquisitions and the optimizers only through it.
+study = [
+  "core", "domain", "goals", "surrogates", "policies", "analyses", "stopping", "persistence",
+  "config",
+]
 # Specification 5.1 says "planexs' public contracts, plus the third-party package". Read here as
 # the contracts of every layer that defines one (so an adapter can implement a policy, an
 # analysis or a repository), and not the two facades: `config` loads configurations and

@@ -278,6 +278,15 @@ class TestTheRulesFileOfTheRepository:
             wanted = frozenset(re.findall(r"`(\w+)`", cell))
             assert rules.layers[name] == wanted, name
 
+    def test_the_study_names_the_surrogates_layer_and_no_other_engine_layer(self) -> None:
+        # Roadmap task P6-14: `Study.surrogate()` hands out a `Surrogate` and fits one on an
+        # explicit configuration, so the study depends on the surrogates layer. It reaches the
+        # encoder, the designs, the acquisitions and the optimizers only through the policy.
+        rules = checker.loadRules(RULES_FILE)
+        engines = {"encoding", "surrogates", "designs", "acquisition", "optimizers"}
+        assert rules.layers["study"] & engines == {"surrogates"}
+        assert "`surrogates`" in self.specificationTable()["study"]
+
     def test_the_rows_that_say_every_layer_above_depend_on_all_the_layers_above(self) -> None:
         # `policies` is "every layer above" and `config` is "every registry layer": both
         # read as every layer listed before them in the table.

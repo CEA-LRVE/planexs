@@ -8,6 +8,7 @@ import torch
 
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.RuntimeConfig import RuntimeConfig
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder
@@ -26,6 +27,7 @@ def fitSurrogate(
     trials: Sequence[Trial],
     runtime: RuntimeConfig,
     generator: torch.Generator,
+    parameterization_check: ParameterizationCheckConfig | None = None,
 ) -> Surrogate:
     """Fits the surrogate that `config` names to the completed trials, and binds it to the
     encoding and the outcomes (specification 5.6).
@@ -58,6 +60,9 @@ def fitSurrogate(
         trials: The history, in any state. Only completed trials are fitted.
         runtime: The precision and device of the tensors and of the fit.
         generator: The seeded generator that every random choice of the fit draws from.
+        parameterization_check: The tolerances with which the surrogate checks the points it
+            is asked about, as a study checks the points it is given. `None` means the
+            defaults of `ParameterizationCheckConfig`.
 
     Returns:
         The fitted surrogate.
@@ -93,4 +98,5 @@ def fitSurrogate(
         encoder=encoder,
         runtime=runtime,
         outcome_names=context.outcome_names,
+        parameterization_check=parameterization_check,
     )

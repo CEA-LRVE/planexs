@@ -199,11 +199,13 @@ class ComposedPolicy(AbstractPolicy[ComposedPolicyConfig]):
     def surrogate(self, view: StudyStateView) -> Surrogate:
         """The surrogate that the policy uses for the history of the view, through its cache.
 
-        This is how a caller reaches the model the policy is actually using, and never a
-        different one (specification 5.13): the key is the history version and the resolved
-        configuration of the surrogate, so for the history that the last ask saw it is the very
-        same object, and a history that has changed is fitted once, here or at the next ask.
-        It does not look at `model_phase_start`: it fits whenever the surrogate can.
+        This is the composed policy's answer to `AbstractPolicy.surrogate`, which
+        `Study.surrogate` calls. It is how a caller reaches the model the policy is
+        actually using, and never a different one (specification 5.13): the key is the
+        history version and the resolved configuration of the surrogate, so for the history
+        that the last ask saw it is the very same object, and a history that has changed is
+        fitted once, here or at the next ask. It does not look at `model_phase_start`: it
+        fits whenever the surrogate can.
 
         Args:
             view: The read-only state of the study.

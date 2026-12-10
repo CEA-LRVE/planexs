@@ -9,6 +9,7 @@ from typing import Any, Generic, Self, TypeVar
 from pydantic import JsonValue
 
 from planexs.core.ComponentConfig import ComponentConfig
+from planexs.core.ConfigError import ConfigError
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
@@ -17,6 +18,7 @@ from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.policies.policyRegistry import policyRegistry
 from planexs.policies.StudyStateView import StudyStateView
 from planexs.policies.Suggestion import Suggestion
+from planexs.surrogates.Surrogate import Surrogate
 
 ConfigT = TypeVar("ConfigT", bound=ComponentConfig)
 
@@ -56,6 +58,15 @@ class AbstractPolicy(ABC, Generic[ConfigT]):
     import and registration time, and deterministic given its configuration and its inputs
     (specification 6); a policy never draws from a global random state, only from the sources
     that a view gives it.
+
+    **The surrogate it uses.** A policy that fits a surrogate to choose its points says so by
+    overriding `surrogate`, which gives the fitted surrogate for the history of a view through
+    the policy's own cache, so that the model a caller reads (`Study.surrogate`) is the very
+    one the policy used for its last ask and never a different one (specification 5.13). A
+    policy that fits none, such as random search or an adapter to another engine, keeps the
+    default, which says so in an error that names the way out. It is an optional capability
+    and not an abstract method: a policy is not required to have a model (specification 5.9,
+    FR27).
 
     **Capability tags.** A policy is a participant of the compatibility check (`Participant`):
     it has a `label`, and the tags it `needs` some participant to support and `supports`
@@ -180,6 +191,43 @@ class AbstractPolicy(ABC, Generic[ConfigT]):
             RuntimeError: if the policy cannot produce suggestions: its constraints leave no
                 point to propose, say. The error says why.
         """
+
+    def surrogate(self, view: StudyStateView) -> Surrogate:
+        """The surrogate that this policy uses for the history of the view.
+
+        A policy that fits a surrogate overrides this to hand it out: the surrogate fitted to
+        the completed trials of `view`, obtained through the policy's own cache, so that the
+        same history gives the very same object that the policy used when it was last asked
+        for suggestions (specification 5.6, 5.13). The study calls it for `Study.surrogate()`.
+        It fits whenever the surrogate can, and does not look at the switch from the design to
+        the model: reading the model is not asking for points.
+
+        The default is for a policy with no surrogate (random search, an adapter): it raises
+        an error that says which policy has none and how to ask for a surrogate anyway, by
+        giving `Study.surrogate` a configuration to fit on the study's own trials.
+
+        Args:
+            view: The read-only state of the study.
+
+        Returns:
+            The fitted surrogate.
+
+        Raises:
+            ConfigError: by default, because the policy fits no surrogate.
+            ModelNotReadyError: in a policy that overrides this, if the history has too few
+                completed trials for the surrogate to fit. It is not an invalid request:
+                asking again with more data can succeed.
+        """
+        del view  # for the policies that override this: see the docstring
+        raise ConfigError(
+            f"The {self.label} fits no surrogate, so the study has none of the policy's to "
+            "give.",
+            component=self.label,
+            field_path="surrogate",
+            suggestion="give Study.surrogate a configuration to fit on the trials of the "
+            "study, for example `study.surrogate({'type': 'single_task_gp_v1'})`, or use a "
+            "policy that has a surrogate, such as 'composed_v1'",
+        )
 
     def trialChanged(self, trial: Trial, previous_state: TrialState | None) -> None:
         """Is told that a trial of the study has changed its state, or has just appeared.

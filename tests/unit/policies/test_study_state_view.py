@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from planexs.core.ConfigError import ConfigError
 from planexs.core.RngTree import RngTree
+from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
 from planexs.policies.StudyStateView import StudyStateView
@@ -81,6 +82,24 @@ class TestWhatItHolds:
 
             with pytest.raises(TypeError, match=name):
                 StudyStateView(**arguments)
+
+    def test_the_tolerances_of_the_check_are_the_defaults_unless_given(self) -> None:
+        assert makeView().parameterization_check == ParameterizationCheckConfig()
+
+    def test_the_tolerances_of_the_check_are_what_the_study_gave_it(self) -> None:
+        check = ParameterizationCheckConfig(grid_tolerance=1e-3)
+
+        view = StudyStateView(
+            problem=makeProblem(),
+            goal=makeGoal(),
+            trials=[],
+            history_version=0,
+            ask_index=0,
+            random_sources=RngTree(1),
+            parameterization_check=check,
+        )
+
+        assert view.parameterization_check is check
 
     def test_views_are_compared_by_identity(self) -> None:
         first = makeView()

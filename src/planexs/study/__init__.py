@@ -9,14 +9,17 @@ of a trial's state. It also collects the opaque state that a component keeps, by
 path, for the snapshot, and gives it back (`exportComponentStates`, `importComponentStates`;
 roadmap task P8-06). It is built from a study configuration and writes one back
 (`Study.fromConfig`, `Study.toConfig`, with `StudyConfig` of the `config` layer) and describes
-what it resolved to (`Study.describe`; roadmap task P6-15). Roadmap Phase 6 adds the operations
-one task at a time: construction, history, tell, fail, abandon, attach and the configuration
-round trip are here, and ask, seeds and surrogate access follow.
+what it resolved to (`Study.describe`; roadmap task P6-15). It hands out its surrogate
+(`Study.surrogate`; roadmap task P6-14). Roadmap Phase 6 adds the operations one task at a
+time: construction, history, tell, fail, abandon, attach, surrogate access and the
+configuration round trip are here, and ask and seeds follow.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.goals`,
-`planexs.policies`, `planexs.analyses`, `planexs.stopping`, `planexs.persistence` and
-`planexs.config`, and no other layer (specification 5.1). It reaches the designs, surrogates,
-acquisitions and optimizers only through the policy, whose package registers them.
+`planexs.surrogates`, `planexs.policies`, `planexs.analyses`, `planexs.stopping`,
+`planexs.persistence` and `planexs.config`, and no other layer (specification 5.1). It reaches
+the designs, acquisitions and optimizers only through the policy, whose package registers them,
+and it names the surrogates layer only for the `Surrogate` that `Study.surrogate` returns and
+the surrogate it fits on an explicit configuration.
 
 This layer defines no kind of component, so there is nothing to register here.
 """
