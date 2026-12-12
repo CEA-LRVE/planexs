@@ -1,10 +1,13 @@
 """`Study.surrogate()` (roadmap task P6-14, specification 5.6, 5.13, FR16, FR22).
 
 Nothing here is a fake: the policy is the real composed policy with the exact GP, `qlog_nei_v1`
-and `botorch_mixed_v1`, and the surrogate is a real fitted GP. Asking is not part of the study
-yet (roadmap task P6-10), so "the policy's last ask" is made the way the study will make it:
-the policy is given the view that the study builds, and the acquisition builder that it calls
-is watched, so that the surrogate it was given is known and not inferred.
+and `botorch_mixed_v1`, and the surrogate is a real fitted GP. "The policy's last ask" is made
+by giving the policy the view that the study builds, at a history that nothing changes, and the
+acquisition builder that it calls is watched, so that the surrogate it was given is known and
+not inferred. It is not made with `Study.ask`, which records the suggestions as pending trials
+and so raises the history version, and the cache is keyed by it: the surrogate of the study
+after a real ask is a new fit of the same completed trials (see `TestTheSurrogateAfterAnAsk` in
+`test_study_ask.py`, and the note of roadmap task P6-10).
 
 The numbers that are asserted were measured. The exact GP fitted to `-(x - 0.5) ** 2` at the
 eight points 0.1 to 0.8 is off by 0.0019 at worst at 0.25, 0.35, 0.55 and 0.75, and 0.01 is
@@ -88,9 +91,9 @@ def composedPolicyOf(study: Study) -> ComposedPolicy:
 def askLikeTheStudy(study: Study, n: int = 1) -> list[dict[str, Any]]:
     """Asks the policy for `n` points with the view that the study builds, as `ask` will.
 
-    The study does not ask yet, so the view is built here from what the study exposes: the
-    problem, the goal, its trials, the history version, the index of the next ask (none has
-    been made) and the random sources of its seed.
+    The view is built here from what the study exposes: the problem, the goal, its trials, the
+    history version, the index of the first ask and the random sources of its seed. Nothing is
+    recorded, so the history stays at the version that the policy saw.
     """
     from planexs.core.RngTree import RngTree
     from planexs.policies.StudyStateView import StudyStateView

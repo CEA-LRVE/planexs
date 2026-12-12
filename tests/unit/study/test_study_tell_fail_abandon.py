@@ -5,8 +5,8 @@ What is tested: what each operation records and returns; that an observation is 
 the outcomes of the problem; every illegal move the three operations can ask for, and unknown
 ids; that a refused call changes nothing; and what the policy is told, in which order.
 
-A study cannot make a pending trial yet (ask is task P6-10), so `pendingTrials` adds them to
-the history of the study through its private attribute. Everything else goes through the study.
+The pending trials are made the way a caller makes them, with `Study.ask` (roadmap task
+P6-10), so nothing here reaches into the history of the study.
 """
 
 from __future__ import annotations
@@ -59,8 +59,8 @@ TARGETS = {
 
 
 def pendingTrials(study: Study, count: int = 1) -> list[Trial]:
-    """Adds pending trials to a study, as an ask will (task P6-10)."""
-    return [study._history.add({"x": (index + 1) / (count + 1)}) for index in range(count)]
+    """Makes `count` pending trials with one ask, or none for a count of zero."""
+    return study.ask(count) if count else []
 
 
 def studyWith(count: int = 1, problem: Problem | None = None) -> Study:
@@ -108,7 +108,8 @@ class TestTell:
 
     def test_the_trial_keeps_its_id_parameters_and_metadata(self) -> None:
         study = studyWith(0)
-        before = study._history.add({"x": 0.25}, metadata={"phase": "design"})
+        (before,) = study.ask()
+        assert dict(before.metadata) == {"phase": "design", "design": "sobol_v1"}
 
         told = study.tell(before.id, {"y": 1.0})
 

@@ -7,8 +7,10 @@ observation against the outcomes; a refused call changes nothing and uses no id;
 are trials of their own; the lookup of a pending trial by its exact parameters; and what the
 policy is told.
 
-A study cannot make a pending trial yet (ask is task P6-10), so `pending` adds one to the
-history of the study through its private attribute. Everything else goes through the study.
+A pending trial with chosen parameters is made with `Study.ask` (roadmap task P6-10):
+`pending` has the policy of the study suggest exactly those parameters, and the study checks
+them, records them and tells the policy as it does for any ask. Nothing here reaches into the
+history.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from planexs.domain.ParameterizationError import ParameterizationError
 from planexs.domain.Problem import Problem
 from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
+from planexs.policies.Suggestion import Suggestion
 from planexs.study.Study import Study
 
 RANDOM = {"type": "random_policy_v1", "design": {"type": "sobol_v1", "n_points": 4}}
@@ -105,8 +108,16 @@ def without(name: str) -> dict[str, Any]:
 
 
 def pending(study: Study, parameters: dict[str, Any]) -> Trial:
-    """Adds a pending trial to a study, as an ask will (task P6-10)."""
-    return study._history.add(parameters)
+    """Makes a pending trial with exactly these parameters, with a real ask.
+
+    The policy of this one study is made to suggest them (the replacement is on the instance,
+    so it reaches no other study): the study then does with them what it does with any ask.
+    """
+    study.policy.suggest = lambda view, n: [  # type: ignore[method-assign]
+        Suggestion(parameters=parameters)
+    ]
+    (trial,) = study.ask(1)
+    return trial
 
 
 def listen(study: Study, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:

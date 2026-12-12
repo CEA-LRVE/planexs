@@ -586,18 +586,16 @@ class TestANewStudyHasNoHistory:
 class TestTheStudyReportsTheHistoryItOwns:
     """What the study shows is the history it holds: its trials and its version.
 
-    Nothing outside the study changes the history. A trial is moved here with the study's own
-    operation (tested in `test_study_tell_fail_abandon.py`). Making a pending one is the task
-    of ask (P6-10): until then the history is reached through its private attribute, since
-    this is the only way to put a pending trial in it.
+    Nothing outside the study changes the history. Pending trials are made with the study's own
+    `ask` (roadmap task P6-10, tested in `test_study_ask.py`) and moved with its own operations
+    (tested in `test_study_tell_fail_abandon.py`).
     """
 
     def test_the_trials_and_the_version_are_those_of_the_history(self) -> None:
         study = Study(problemOf(), maximize())
         history = study._history
 
-        first = history.add({"x": 0.25})
-        history.add({"x": 0.75})
+        first, _ = study.ask(2)
         study.abandon(first.id)
 
         assert study.history_version == history.version == 3
@@ -609,7 +607,7 @@ class TestTheStudyReportsTheHistoryItOwns:
         study = Study(problemOf(), maximize())
         before = study.trials()
 
-        study._history.add({"x": 0.5})
+        study.ask()
 
         assert before == ()
         assert len(study.trials()) == 1

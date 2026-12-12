@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from numbers import Integral
 from typing import Any, Self, TypeVar
 
 from pydantic import BaseModel, JsonValue
@@ -25,6 +26,7 @@ from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.resolvePolicy import resolvePolicy
 from planexs.policies.StudyStateView import StudyStateView
+from planexs.study.checkSuggestions import checkSuggestions
 from planexs.study.describeStudy import describeStudy
 from planexs.study.exportComponentStates import exportComponentStates
 from planexs.study.History import History
@@ -114,9 +116,11 @@ class Study:
     policy is using, never a different one: the study asks the policy for it
     (`AbstractPolicy.surrogate`) and the policy keeps it in its cache, keyed by the history
     version and the resolved configuration of its surrogate, so the same history gives the
-    very same object that the policy used for its last ask, and asking for it does not
-    refit. Fitting it uses the stream of the next ask, so reading the model between asks
-    never changes what the next ask suggests. With a configuration as the argument, that
+    very same object, and asking for it does not refit. An ask records its points as pending
+    trials, which raises the version, so after an ask the surrogate is a new fit of the same
+    completed trials: the one that the next ask will use. Fitting it uses the stream of the
+    next ask, so reading the model between asks never changes what the next ask suggests.
+    With a configuration as the argument, that
     surrogate is fitted to the study's trials instead (a different kernel, a classifier of
     a binary outcome), through a cache of the study's own, and the policy and its cache are
     left alone. A study whose policy has no surrogate (random search) needs that argument.
@@ -125,7 +129,18 @@ class Study:
     observations. Whatever is obtained this way is outside what planexs validates or keeps
     in sync (specification 5.13).
 
-    Making pending trials (ask) is a separate roadmap task.
+    **Asking** (specification 5.2, FR10, FR23) is `ask(n)`. The study gives the policy a
+    read-only view of itself (`StudyStateView`: the problem, the goal, every trial in every
+    state, the history version, the index of the ask and the random sources) and receives `n`
+    suggestions. It checks the whole batch against the problem (`checkSuggestions`, with the
+    tolerances of `parameterization_check`), and only then records each point as a new
+    pending trial with the next id, counts the ask, tells the policy of each new trial
+    (`AbstractPolicy.trialChanged` with no previous state) and returns the trials. A
+    suggestion that the problem refuses, or a batch of the wrong size, is a `PolicyError` that
+    names the policy, and nothing is recorded. Asking never requires the earlier suggestions
+    to have been reported: the pending trials are in the next view, which is what makes
+    batches and workers that ask while others are still evaluating first-class. The trials
+    are reported by id, with `tell`, `fail` and `abandon`.
 
     **The seed** feeds every random stream of the study through the derivation of `RngTree`
     (specification 3.7, 5.11). When none is given, entropy is drawn from the operating system,
@@ -164,6 +179,7 @@ class Study:
             gave the policy.
         history_version: The version of the history: it grows at each change of a trial's
             state and at nothing else, and is 0 for a study with no trial.
+        ask_count: The number of asks made so far, which is the index of the next ask.
     """
 
     def __init__(
@@ -290,6 +306,16 @@ class Study:
         nothing else (a stored value: cheap, snake_case)."""
         return self._history.version
 
+    @property
+    def ask_count(self) -> int:
+        """The number of asks made so far, which is also the index of the next ask: every
+        random stream of an ask is keyed by it (a stored value: cheap, snake_case).
+
+        An ask that is refused is not counted, so the index is the number of asks that gave
+        trials.
+        """
+        return self._ask_count
+
     def trials(self) -> tuple[Trial, ...]:
         """Every trial of the study, in every state, in the order they were made.
 
@@ -300,6 +326,78 @@ class Study:
             A new tuple, empty for a study with no trial.
         """
         return self._history.trials()
+
+    def ask(self, n: int = 1) -> list[Trial]:
+        """Asks the policy for `n` parameterizations to evaluate, and records them as pending
+        trials (specification 5.2, FR10, FR23).
+
+        In this order:
+
+        1. `n` is checked: a whole number of one or more.
+        2. The policy is given a read-only view of the study (`StudyStateView`) and returns
+           `n` suggestions. Every trial in every state is in the view, the pending ones
+           included, so a second ask before any `tell` is answered with points that
+           complement the pending ones, and a batch (`n` above one) with points that
+           complement each other. The index of the ask in the view is `ask_count`, which
+           keys every random stream.
+        3. The whole batch is checked (`checkSuggestions`): `n` suggestions, each a
+           `Suggestion`, each legal for the problem with the tolerances of
+           `parameterization_check`. The study does not take a policy on trust, whatever kind
+           it is (ADR-0013, decision 2).
+        4. Each suggestion becomes a pending trial with the next id and the metadata of the
+           suggestion (a composed policy tags its phase), in the order the policy gave them.
+           The history version grows by one for each.
+        5. The ask is counted: `ask_count` grows by one, once for the batch.
+        6. The policy is told of each new trial, in order (`trialChanged(trial, None)`).
+
+        **Nothing is recorded unless everything passes.** If the policy raises, or returns a
+        batch that step 3 refuses, no trial is made, no id is used, the history version and
+        `ask_count` do not change and the policy is told of nothing, so the call can simply be
+        repeated. An error that the policy raises itself (a design that leaves no feasible
+        point, say) reaches the caller unchanged. A policy that raises in `trialChanged`
+        leaves the trials recorded, as for `tell`: its contract forbids it.
+
+        The caller evaluates the points wherever and whenever it likes and reports each by
+        its id: `tell`, `fail` or `abandon`. A point whose result is lost can be found again
+        with `findPending`.
+
+        Args:
+            n: The number of suggestions, a whole number of one or more (a NumPy integer is
+                accepted, a `bool` is not). The default is one point.
+
+        Returns:
+            The new pending trials, a new list of `n` in the order of the suggestions. They
+            are immutable records: `trials()` and the next view hold them in their later
+            states.
+
+        Raises:
+            ConfigError: if `n` is not a whole number of one or more.
+            PolicyError: if the policy did not return a list of `n` suggestions, or a
+                suggestion is not a `Suggestion` or is not legal for the problem. The message
+                names the policy and the suggestion at fault.
+            ModelNotReadyError: not by the composed policy, which falls back to its design,
+                but possibly by a policy of another kind that needs data that the study does
+                not have yet.
+            RuntimeError: if the policy cannot produce points, as `AbstractPolicy.suggest`
+                says (a space with no feasible point, or one that the pending points have
+                used up).
+        """
+        count = _requireCount(n)
+        suggestions = checkSuggestions(
+            self._policy,
+            self._policy.suggest(self._stateView(), count),
+            n=count,
+            problem=self._problem,
+            options=self._parameterization_check,
+        )
+        trials = [
+            self._history.add(suggestion.parameters, metadata=suggestion.metadata)
+            for suggestion in suggestions
+        ]
+        self._ask_count += 1
+        for trial in trials:
+            self._policy.trialChanged(trial, None)
+        return trials
 
     def tell(
         self,
@@ -473,11 +571,14 @@ class Study:
         surrogate**: the study asks the policy for it, and `surrogate().model` is the
         native BoTorch model that the policy is using, so a prediction made from it is the
         model's view of the data the policy has just chosen from (specification 5.13).
-        Calling it again with no trial changed returns the same object without refitting,
-        and a study that has just made an ask gets the very surrogate that ask used. The
-        fit, when this call makes it, draws from the stream of the next ask (the one the
-        next ask would use for it), so reading the model never changes the suggestions that
-        follow, and the next ask reuses this fit.
+        Calling it again with no trial changed returns the same object without refitting.
+        The cache is keyed by the history version, and an ask records its points as pending
+        trials, which raises it: so the first call after an ask fits again, to the same
+        completed trials, and the object is not the one that ask used; it is the one that the
+        next ask will use, if no trial changes in between. The fit, when this call makes it,
+        draws from the stream of the next ask (the one the next ask would use for it), so
+        reading the model never changes the suggestions that follow, and the next ask reuses
+        this fit.
 
         With `config` it is a surrogate **of your choosing**, fitted to the same completed
         trials: another kernel, an exact GP on a study driven by random search, a
@@ -794,6 +895,30 @@ def _requireInstance(value: object, expected: type, name: str, how: str) -> None
             field_path=name,
             suggestion=how,
         )
+
+
+def _requireCount(n: object) -> int:
+    """Checks the number of points that an ask wants, so that a bad one is reported by the
+    study with its name and not by the policy, which an opaque one may not do.
+
+    Args:
+        n: The argument.
+
+    Returns:
+        The number as a Python `int`.
+
+    Raises:
+        ConfigError: if it is not a whole number of one or more (a `bool` is not one).
+    """
+    if not isinstance(n, Integral) or isinstance(n, bool) or n < 1:
+        raise ConfigError(
+            f"An ask needs the number of points to be a whole number of one or more, but got "
+            f"{n!r}.",
+            component="study",
+            field_path="n",
+            suggestion="ask for one point or more, for example `study.ask(3)`",
+        )
+    return int(n)
 
 
 def _requireReason(reason: object) -> None:

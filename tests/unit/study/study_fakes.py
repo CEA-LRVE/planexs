@@ -1,9 +1,9 @@
-"""Problems, goals, policy configurations and a fake policy for the tests of the study
-(roadmap task P6-09)."""
+"""Problems, goals, policy configurations and fake policies for the tests of the study
+(roadmap tasks P6-09 and P6-10)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from pydantic import Field, JsonValue, create_model
@@ -13,6 +13,8 @@ from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.Outcome import Outcome
 from planexs.domain.Problem import Problem
+from planexs.domain.Trial import Trial
+from planexs.domain.TrialState import TrialState
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.ExploreGoal import ExploreGoal
 from planexs.goals.ExploreGoalConfig import ExploreGoalConfig
@@ -22,6 +24,8 @@ from planexs.goals.OptimizeGoal import OptimizeGoal
 from planexs.goals.OptimizeGoalConfig import OptimizeGoalConfig
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.registerPolicy import registerPolicy
+from planexs.policies.StudyStateView import StudyStateView
+from planexs.policies.Suggestion import Suggestion
 
 
 def problemOf(
@@ -137,3 +141,99 @@ def defineRecordingPolicy(name: str = "recording_v1") -> type[AbstractPolicy[Any
             raise AssertionError("the construction tests never import")
 
     return Recording
+
+
+#: What the scripted policy declares it supports: everything a problem of these tests can ask
+#: for, so that the compatibility check never gets in the way of what a test is about.
+_SCRIPTED_SUPPORTS = frozenset(
+    {
+        "space:categorical",
+        "space:conditional",
+        "constraints:linear",
+        "constraints:equality",
+        "constraints:nonlinear",
+        "outputs:multi",
+        "outcome_kind:binary",
+        "outcome_kind:continuous",
+    }
+)
+
+
+def defineScriptedPolicy(name: str = "scripted_v1") -> type[AbstractPolicy[Any]]:
+    """Registers an opaque policy that answers an ask with whatever a test tells it to
+    (roadmap task P6-10).
+
+    Call it inside a test that uses `isolatedPolicyKind`: a registered name is permanent. Each
+    instance, which the study builds and a test reaches as `study.policy`, records everything
+    it is given and says what it is told:
+
+    - `views`: the `StudyStateView` of each call of `suggest`, in order, and `asked`: the `n`
+      of each call (the very object the study passed, so its type is visible);
+    - `heard`: each `(trial, previous_state)` of `trialChanged`, in order;
+    - `answer`: what `suggest` returns, a callable of the view and `n` that a test replaces.
+      The default suggests `n` new legal points of a problem whose one parameter is a real
+      `x` on the unit interval, `x = 0.01`, `0.02`, ... in the order they were issued, so no
+      two are equal.
+
+    Args:
+        name: The registered name.
+
+    Returns:
+        The registered class.
+    """
+    schema: type[ComponentConfig] = create_model(
+        "ScriptedConfig",
+        __base__=ComponentConfig,
+        type=(Literal[name], Field(default=name, description="The registered name.")),  # type: ignore[valid-type]
+    )
+
+    @registerPolicy(
+        name,
+        config=schema,
+        description="A policy that answers with what a test tells it to.",
+        supports=_SCRIPTED_SUPPORTS,
+    )
+    class Scripted(AbstractPolicy[Any]):
+        """A policy whose answers and whose record are in the hands of the test."""
+
+        def __init__(self, config: Any) -> None:
+            super().__init__(config)
+            self.views: list[StudyStateView] = []
+            self.asked: list[Any] = []
+            self.heard: list[tuple[Trial, TrialState | None]] = []
+            self.issued = 0
+            self.answer: Callable[[StudyStateView, int], Any] = self.fresh
+
+        def fresh(self, view: StudyStateView, n: int) -> list[Suggestion]:
+            """`n` new points on the real `x`: 0.01, 0.02, ... never repeated."""
+            points = [
+                Suggestion(parameters={"x": (self.issued + index + 1) / 100})
+                for index in range(n)
+            ]
+            self.issued += n
+            return points
+
+        def suggest(self, view: StudyStateView, n: int) -> list[Suggestion]:
+            self.views.append(view)
+            self.asked.append(n)
+            result: list[Suggestion] = self.answer(view, n)
+            return result
+
+        def trialChanged(self, trial: Trial, previous_state: TrialState | None) -> None:
+            self.heard.append((trial, previous_state))
+
+        def exportState(self) -> dict[str, JsonValue]:
+            return {}
+
+        def importState(self, state: Mapping[str, JsonValue]) -> None:
+            return None
+
+    return Scripted
+
+
+def scriptedOf(study: Any) -> Any:
+    """The scripted policy of a study, with its record (the type is the test's, not the
+    contract's)."""
+    policy = study.policy
+    assert hasattr(policy, "views"), "the study was not built with a scripted policy"
+    return policy

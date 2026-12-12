@@ -10,9 +10,11 @@ path, for the snapshot, and gives it back (`exportComponentStates`, `importCompo
 roadmap task P8-06). It is built from a study configuration and writes one back
 (`Study.fromConfig`, `Study.toConfig`, with `StudyConfig` of the `config` layer) and describes
 what it resolved to (`Study.describe`; roadmap task P6-15). It hands out its surrogate
-(`Study.surrogate`; roadmap task P6-14). Roadmap Phase 6 adds the operations one task at a
-time: construction, history, tell, fail, abandon, attach, surrogate access and the
-configuration round trip are here, and ask and seeds follow.
+(`Study.surrogate`; roadmap task P6-14). It asks the policy for suggestions and checks every
+one against the problem before it records anything (`Study.ask`, `checkSuggestions`; roadmap
+task P6-10). Roadmap Phase 6 adds the operations one task at a time: construction, history,
+ask, tell, fail, abandon, attach, surrogate access and the configuration round trip are here,
+and the seed derivation follows.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.goals`,
 `planexs.surrogates`, `planexs.policies`, `planexs.analyses`, `planexs.stopping`,
@@ -27,6 +29,7 @@ This layer defines no kind of component, so there is nothing to register here.
 from planexs.study import (
     History,
     Study,
+    checkSuggestions,
     describeStudy,
     exportComponentStates,
     importComponentStates,
@@ -35,6 +38,7 @@ from planexs.study import (
 __all__ = [
     "History",
     "Study",
+    "checkSuggestions",
     "describeStudy",
     "exportComponentStates",
     "importComponentStates",
