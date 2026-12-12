@@ -133,7 +133,7 @@ A wave is a set of cards whose needs (outside the ignored edges and the cards al
 | 14   | P6-11 | Study tell, fail and abandon                           | S    | full  | done   |
 | 14   | P7-11 | Study analyze, shouldStop and default analyses         | S    | slice | todo   |
 | 15   | P6-12 | Study attach                                           | S    | full  | done   |
-| 15   | P6-13 | Study seeds and determinism                            | S    | full  | todo   |
+| 15   | P6-13 | Study seeds and determinism                            | S    | full  | done   |
 | 15   | P9-01 | UC-1: single-objective optimization                    | M    | slice | todo   |
 
 **ADR numbers.** `scripts/new_adr.py` takes the next free number, and roadmap cards cite ADR-0012, ADR-0013 and ADR-0014 by number. Run P2-01 before P4-01, and P8-01 (MVP-2) after both, as the phase order of the roadmap does.
