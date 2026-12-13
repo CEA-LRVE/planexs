@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from numbers import Integral
-from typing import Any, Self, TypeVar
+from typing import Any, Self, TypeVar, overload
 
 from pydantic import BaseModel, JsonValue
 
+from planexs.analyses.AbstractAnalysis import AbstractAnalysis
+from planexs.analyses.analysisRegistry import analysisRegistry
+from planexs.analyses.AnalysisResult import AnalysisResult
+from planexs.analyses.AnalysisState import AnalysisState
 from planexs.config.StudyConfig import StudyConfig
+from planexs.core.checkCompatibility import checkCompatibility
 from planexs.core.ComponentConfig import ComponentConfig
+from planexs.core.ComponentEntry import ComponentEntry
 from planexs.core.ConfigError import ConfigError
+from planexs.core.ResolvedComponent import ResolvedComponent
 from planexs.core.RngTree import RngTree
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.core.toResolvedConfig import toResolvedConfig
@@ -24,18 +31,26 @@ from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.goalRegistry import goalRegistry
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
+from planexs.policies.gatherParticipants import gatherParticipants
 from planexs.policies.resolvePolicy import resolvePolicy
 from planexs.policies.StudyStateView import StudyStateView
+from planexs.stopping.AbstractStoppingCriterion import AbstractStoppingCriterion
+from planexs.stopping.stoppingRegistry import stoppingRegistry
 from planexs.study.checkSuggestions import checkSuggestions
 from planexs.study.describeStudy import describeStudy
 from planexs.study.exportComponentStates import exportComponentStates
 from planexs.study.History import History
 from planexs.study.importComponentStates import importComponentStates
+from planexs.study.resolveComponentList import resolveComponentList
+from planexs.study.resolveGivenComponent import resolveGivenComponent
+from planexs.study.StudyStopDecision import StudyStopDecision
+from planexs.study.StudySurrogateProvider import StudySurrogateProvider
 from planexs.surrogates.buildSurrogate import buildSurrogate
 from planexs.surrogates.BuildSurrogateConfig import BuildSurrogateConfig
 from planexs.surrogates.resolveSurrogateConfig import resolveSurrogateConfig
 from planexs.surrogates.Surrogate import Surrogate
 from planexs.surrogates.SurrogateCache import SurrogateCache
+from planexs.surrogates.surrogateRegistry import surrogateRegistry
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -59,7 +74,12 @@ class Study:
        decision 3). Resolving fills in every default and every nested component, and the
        compatibility check reports every unmet need together, with who needs it and which
        registered components would meet it;
-    4. creates the policy from its resolved configuration, for the problem, the goal and the
+    4. resolves the analyses and the stopping criteria (below): the analyses the caller gave,
+       or the default analyses of the goal, and the criteria the caller gave. A mistake in
+       the configuration of either is reported with its path (`stopping[1].n_trials`), and
+       every criterion is checked for compatibility with the problem, the goal and the policy,
+       as the policy is;
+    5. creates the policy from its resolved configuration, for the problem, the goal and the
        runtime settings.
 
     **The policy is fixed.** It is the one that was resolved here, whether it was given or
@@ -142,6 +162,43 @@ class Study:
     batches and workers that ask while others are still evaluating first-class. The trials
     are reported by id, with `tell`, `fail` and `abandon`.
 
+    **Analyses** (specification 5.10, FR6, FR22; ADR-0013, decision 6) are run with
+    `analyze`. An analysis is a registered component, given by name (`"best_observed_v1"`), by
+    a mapping with its `type` and settings, or by a validated configuration, and it computes a
+    typed, serializable result from the state of the study: the problem, the goal, every trial
+    in every state, the version of the history, the number of asks made and the random sources
+    of the seed. It never changes the study, and it can be run at any time, between asks and
+    while trials are pending. With no argument, `analyze` runs the study's own analyses: the
+    ones the caller configured, or else the default analyses of the goal, which are the ones
+    that answer it (the best observed point for an optimize goal, the level-set estimate for a
+    level-set goal, the leave-one-out diagnostics of the model for an explore goal). The study
+    keeps them resolved, like its policy, so a later release that changes what a goal proposes
+    does not change a study that exists.
+
+    An analysis that reads a model asks for it from the study, which fits it on demand and
+    keeps it in the cache that `surrogate()` uses, so analyses that ask in a row share one
+    fit and one that does not ask pays for none. By default the model is the policy's own
+    (`surrogate()`); a study whose policy has none (random search), or a caller who wants
+    another (a classifier of a binary outcome, an exact GP of another kernel), names one with
+    `surrogate=`, as `surrogate(config)` does.
+
+    **An analysis is checked before it runs.** Its needs, the capability tags it declares
+    (a Gaussian posterior, a goal of a given type), must be met by a component of the study:
+    the problem, the goal, or a component of the policy, or the surrogate that was named for
+    the run in place of the policy's own. If one is not, `analyze` raises a
+    `CompatibilityError` that lists every unmet need, who has it and which registered
+    components would meet it, before the history is read or a model is fitted
+    (specification 3.6, 5.12). It is checked when it runs, and not when the study is built,
+    because the model that it reads can be named at the call.
+
+    **Stopping criteria** (specification 5.10, FR28) are the study's `stopping` setting:
+    registered components that look at the same state and answer continue or stop, with a
+    reason. `shouldStop()` evaluates them and answers with a `StudyStopDecision`: the study
+    can stop as soon as any one criterion says so. The study reports the answer and never
+    stops the caller's loop itself. Unlike an analysis, a criterion is checked when the study
+    is built, because nothing can change what it reads afterwards. A study configured with no
+    criterion never says that it can stop.
+
     **The seed** feeds every random stream of the study through the derivation of `RngTree`
     (specification 3.7, 5.11). When none is given, entropy is drawn from the operating system,
     and `seed` returns it, so that it can be recorded and the study can be rebuilt.
@@ -164,6 +221,12 @@ class Study:
         parameterization_check: The tolerances with which the study checks a
             parameterization against the problem: a `ParameterizationCheckConfig`, or a
             mapping that validates as one. `None` means its defaults.
+        analyses: The analyses that `analyze` runs when it is given none: a list of mappings
+            with the `type` of a registered analysis, as a configuration file gives them, or
+            of validated configurations. `None`, the default, means the default analyses of
+            the goal. An empty list means none.
+        stopping: The stopping criteria that `shouldStop` evaluates: a list in the same form
+            as `analyses`. `None`, the default, means none.
 
     Attributes:
         problem: The problem of the study.
@@ -191,6 +254,8 @@ class Study:
         seed: int | None = None,
         runtime: RuntimeConfig | Mapping[str, Any] | None = None,
         parameterization_check: ParameterizationCheckConfig | Mapping[str, Any] | None = None,
+        analyses: Sequence[Mapping[str, Any] | ComponentConfig] | None = None,
+        stopping: Sequence[Mapping[str, Any] | ComponentConfig] | None = None,
     ) -> None:
         """Builds the study: validates the goal, resolves the policy and creates it.
 
@@ -198,11 +263,14 @@ class Study:
             ConfigError: if `problem` is not a `Problem`, `goal` not a goal, `policy`,
                 `runtime` or `parameterization_check` not a mapping or a configuration, the
                 goal does not fit the problem, the seed is not a non-negative integer, or the
-                policy or one of the settings does not validate. The message names the field
-                and a way to fix it.
+                policy or one of the settings does not validate, or `analyses` or `stopping`
+                is not a list of component configurations or one of them does not validate.
+                The message names the field, with the position in the list, and a way to fix
+                it.
             CompatibilityError: if the policy that was given, or every recipe of the goal when
-                none was, has a need that no participant meets. The message lists every unmet
-                need, who has it and which registered components would meet it.
+                none was, has a need that no participant meets, or a stopping criterion has
+                one. The message lists every unmet need, who has it and which registered
+                components would meet it.
             RegistryError: if a component declares a capability tag that is malformed or not
                 in the vocabulary, a defect of the component.
         """
@@ -252,6 +320,21 @@ class Study:
         self._parameterization_check = check
         self._resolved_policy = resolved
         self._recipe_position = position
+        self._analyses: tuple[ResolvedComponent[ComponentEntry], ...] = resolveComponentList(
+            analysisRegistry(),
+            goal.defaultAnalyses() if analyses is None else analyses,
+            field="analyses",
+        )
+        self._stopping: tuple[ResolvedComponent[ComponentEntry], ...] = resolveComponentList(
+            stoppingRegistry(), () if stopping is None else stopping, field="stopping"
+        )
+        self._criteria: tuple[AbstractStoppingCriterion[Any], ...] = tuple(
+            criterion.entry.builder(
+                criterion.config, problem=problem, goal=goal, runtime=settings
+            )
+            for criterion in self._stopping
+        )
+        checkCompatibility([*gatherParticipants(problem, goal, resolved), *self._criteria])
         self._policy: AbstractPolicy[Any] = resolved.entry.builder(
             resolved.config, problem=problem, goal=goal, runtime=settings
         )
@@ -629,6 +712,135 @@ class Study:
             lambda: buildSurrogate(self._problem, resolved, trials, options),
         )
 
+    @overload
+    def analyze(
+        self,
+        analysis: str | Mapping[str, Any] | ComponentConfig,
+        *,
+        surrogate: Mapping[str, Any] | ComponentConfig | None = None,
+    ) -> AnalysisResult: ...
+
+    @overload
+    def analyze(
+        self,
+        analysis: None = None,
+        *,
+        surrogate: Mapping[str, Any] | ComponentConfig | None = None,
+    ) -> tuple[AnalysisResult, ...]: ...
+
+    def analyze(
+        self,
+        analysis: str | Mapping[str, Any] | ComponentConfig | None = None,
+        *,
+        surrogate: Mapping[str, Any] | ComponentConfig | None = None,
+    ) -> AnalysisResult | tuple[AnalysisResult, ...]:
+        """Runs an analysis on the state of the study, or the study's own analyses when none
+        is named (specification 5.10, FR6, FR22; ADR-0013, decision 6).
+
+        The analysis reads the study as it is now: the problem, the goal, every trial in
+        every state, the history version, the number of asks made and the random sources of
+        the seed. It never changes the study, and it can be run at any time, between asks and
+        while trials are pending. The same study state, analysis and settings give the same
+        result (specification 3.7); a stochastic analysis draws its numbers from the study's
+        seed, keyed by its own path, and never from a global state.
+
+        **Before anything runs, the analysis is checked** (specification 3.6, 5.12). The
+        analysis is built from its resolved configuration, and the needs it declares must be
+        met by the components of the study: the problem, the goal and the components of the
+        policy, with `surrogate` in place of the policy's own when it is given. A need that
+        nothing meets raises a `CompatibilityError` that lists every unmet need of every
+        analysis of the call together, who has it and which registered components would meet
+        it, and nothing has been read or fitted. When several analyses are run, the check
+        covers all of them first, so that none runs if one cannot.
+
+        The model, for an analysis that reads one, comes from the study's cache, as
+        `surrogate()` does: the policy's own, or the one fitted on `surrogate`. It is fitted
+        at the first request and shared by the analyses of the call; an analysis that does not
+        ask for it never pays for a fit.
+
+        Args:
+            analysis: What to run. A string is the registered name of an analysis, run with the
+                defaults of its schema (`"best_observed_v1"`). A mapping with the `type` of an
+                analysis and its settings, or a validated configuration object, runs it with
+                those. `None`, the default, runs the study's own analyses, in order: the ones
+                it was configured with, or else the default analyses of its goal.
+            surrogate: The surrogate that the analyses read, for this call only: a mapping
+                with the `type` of a registered surrogate (for example
+                `{'type': 'single_task_gp_v1'}`), or a validated configuration. `None`, the
+                default, means the policy's own, which a study driven by random search does
+                not have. It is not kept: the policy, its cache and the study's configuration
+                are not touched.
+
+        Returns:
+            For one analysis, its result. For none named, a tuple with the result of each of
+            the study's analyses, in order, empty if the study has none.
+
+        Raises:
+            ConfigError: if `analysis` or `surrogate` names nothing that is registered or does
+                not validate (the message carries the path of the field, starting with
+                `analysis` or `surrogate`), or an analysis cannot be run on this study (a goal
+                of a type it does not answer, a search space it cannot be applied to).
+            CompatibilityError: if a need of an analysis is not met by the study's components.
+            RegistryError: if a component declares a capability tag that is malformed or not
+                in the vocabulary, a defect of the component.
+            ModelNotReadyError: if an analysis asks for the model and the study holds too few
+                completed trials for one to be fitted. It is not an invalid request: asking
+                again after more trials have been completed can succeed.
+        """
+        explicit = (
+            None
+            if surrogate is None
+            else resolveGivenComponent(surrogateRegistry(), surrogate, path="surrogate")
+        )
+        if analysis is None:
+            chosen = self._analyses
+        else:
+            given = {"type": analysis} if isinstance(analysis, str) else analysis
+            chosen = (resolveGivenComponent(analysisRegistry(), given, path="analysis"),)
+        analyses: list[AbstractAnalysis[Any, Any]] = [
+            item.entry.builder(
+                item.config, problem=self._problem, goal=self._goal, runtime=self._runtime
+            )
+            for item in chosen
+        ]
+        checkCompatibility(
+            [
+                *gatherParticipants(
+                    self._problem, self._goal, self._resolved_policy, surrogate=explicit
+                ),
+                *analyses,
+            ]
+        )
+        explicit_config = None if explicit is None else explicit.config
+        provider = StudySurrogateProvider(lambda: self.surrogate(explicit_config))
+        state = self._analysisState()
+        results = tuple(item.compute(state, provider) for item in analyses)
+        return results if analysis is None else results[0]
+
+    def shouldStop(self) -> StudyStopDecision:
+        """Says whether the study can stop, from the stopping criteria it is configured with
+        (specification 5.10, FR28).
+
+        Each criterion looks at the state of the study as it is now and answers continue or
+        stop, with a reason (`StopDecision`). The study can stop as soon as any one of them
+        says so, and it continues only while every one says to: the answer is `stop=True` if
+        and only if at least one decision says `stop`. It holds the decision of each
+        criterion, in the order they are configured, and a reason that names the criteria
+        that said so (or, when none did, every criterion's reason, so that a caller can see
+        how far each is from firing). A study configured with no criterion answers
+        `stop=False`, and says that it has none.
+
+        The study reports the answer and never stops the caller's loop by itself: what to do
+        with it is the caller's choice. Reading the state changes nothing, and asking twice
+        with no change of a trial in between gives the same answer.
+
+        Returns:
+            The decision, which carries the history version it was made on.
+        """
+        state = self._analysisState()
+        decisions = [criterion.evaluate(state) for criterion in self._criteria]
+        return StudyStopDecision.combine(decisions, history_version=state.history_version)
+
     def resolvedPolicyConfig(self) -> dict[str, Any]:
         """The resolved configuration of the policy: complete and JSON-compatible.
 
@@ -688,6 +900,8 @@ class Study:
             seed=parts.seed,
             runtime=parts.runtime,
             parameterization_check=parts.parameterization_check,
+            analyses=parts.analyses,
+            stopping=parts.stopping,
         )
 
     def toConfig(self) -> dict[str, Any]:
@@ -695,14 +909,17 @@ class Study:
         (specification 3.4, 5.12, FR26).
 
         It has the keys of `StudyConfig`, in its order: `problem`, `goal`, `policy`, `seed`,
-        `runtime` and `parameterization_check`. Every default is written out and every nested
-        component is written in full with its own `type`, so the dictionary alone says what
-        runs, and a later change of a default or of a recipe in the code cannot change a study
-        that was built from it. The policy is always the one that runs, whether it was given or
-        chosen from a recipe, and the seed is always a number: the one that was given, or the
-        entropy that was drawn when none was, so that the configuration rebuilds the same
-        random streams. `json.dumps` writes it, `writeConfig` saves it as JSON or YAML, and
-        `Study.fromConfig` of it builds a study whose `toConfig` is equal to this one.
+        `runtime`, `parameterization_check`, `analyses` and `stopping`. Every default is
+        written out and every nested component is written in full with its own `type`, so the
+        dictionary alone says what runs, and a later change of a default or of a recipe in the
+        code cannot change a study that was built from it. The policy is always the one that
+        runs, whether it was given or chosen from a recipe, and the seed is always a number:
+        the one that was given, or the entropy that was drawn when none was, so that the
+        configuration rebuilds the same random streams. The analyses are always the list that
+        the study runs, also when the default analyses of the goal produced it, for the same
+        reason as the policy: what a goal proposes is not part of what a stored study means.
+        `json.dumps` writes it, `writeConfig` saves it as JSON or YAML, and `Study.fromConfig`
+        of it builds a study whose `toConfig` is equal to this one.
 
         It describes the study as it was configured and says nothing of the trials: they are
         not configuration. Which recipe produced the policy is `describe()`'s to say, and is
@@ -720,6 +937,8 @@ class Study:
                 seed=self.seed,
                 runtime=self._runtime,
                 parameterization_check=self._parameterization_check,
+                analyses=[item.config for item in self._analyses],
+                stopping=[item.config for item in self._stopping],
             )
         )
 
@@ -826,6 +1045,26 @@ class Study:
             ask_index=self._ask_count,
             random_sources=self._random_sources,
             parameterization_check=self._parameterization_check,
+        )
+
+    def _analysisState(self) -> AnalysisState:
+        """The read-only state of the study that an analysis or a stopping criterion is given.
+
+        It holds a copy of the history as it is now, so a trial that changes afterwards is not
+        in it. Its ask index is the number of asks made so far, as the policy's view has it, so
+        a stream that it derives is the stream that the next ask would draw from, and an
+        analysis that is run twice with no ask in between draws the same numbers.
+
+        Returns:
+            A new state.
+        """
+        return AnalysisState(
+            problem=self._problem,
+            goal=self._goal,
+            trials=self._history.trials(),
+            history_version=self._history.version,
+            ask_index=self._ask_count,
+            random_sources=self._random_sources,
         )
 
     def _requireMove(self, trial_id: int, target: TrialState) -> None:

@@ -131,7 +131,7 @@ A wave is a set of cards whose needs (outside the ignored edges and the cards al
 | 13   | P6-09 | Study construction and history                         | M    | full  | done   |
 | 14   | P6-10 | Study ask                                              | M    | full  | done   |
 | 14   | P6-11 | Study tell, fail and abandon                           | S    | full  | done   |
-| 14   | P7-11 | Study analyze, shouldStop and default analyses         | S    | slice | todo   |
+| 14   | P7-11 | Study analyze, shouldStop and default analyses         | S    | slice | done   |
 | 15   | P6-12 | Study attach                                           | S    | full  | done   |
 | 15   | P6-13 | Study seeds and determinism                            | S    | full  | done   |
 | 15   | P9-01 | UC-1: single-objective optimization                    | M    | slice | todo   |

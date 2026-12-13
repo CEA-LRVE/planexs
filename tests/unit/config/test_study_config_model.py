@@ -3,8 +3,9 @@ specification 5.12, FR18, FR26).
 
 What is tested: the fields and their defaults; that the goal and the policy are components,
 selected by their registered `type` and validated to any depth with the path of a mistake; the
-seed, the runtime and the check settings; that an unknown field, including the ones for
-analyses and stopping that have no place yet, is refused; that a mapping, JSON text and YAML
+seed, the runtime and the check settings; that an unknown field is refused (the analyses and
+the stopping criteria, which had no place before roadmap task P7-11, are fields now and are
+tested in `test_study_config_components.py`); that a mapping, JSON text and YAML
 text have the same meaning; that a resolved configuration validates back to an equal one; and
 that a process which imports nothing but this module can read a goal and a policy by name.
 """
@@ -41,7 +42,16 @@ MINIMAL: dict[str, Any] = {
 
 RANDOM = {"type": "random_policy_v1", "design": {"type": "sobol_v1", "n_points": 4}}
 
-KEYS = ["problem", "goal", "policy", "seed", "runtime", "parameterization_check"]
+KEYS = [
+    "problem",
+    "goal",
+    "policy",
+    "seed",
+    "runtime",
+    "parameterization_check",
+    "analyses",
+    "stopping",
+]
 
 
 def read(**changes: Any) -> StudyConfig:
@@ -226,7 +236,7 @@ class TestTheSettings:
 
 class TestUnknownFields:
     @pytest.mark.parametrize(
-        "field", ["analyses", "stopping", "name", "recipe", "history", "optimizer", "polcy"]
+        "field", ["name", "recipe", "history", "optimizer", "polcy", "analysis", "stop"]
     )
     def test_an_unknown_top_level_field_is_refused_and_the_known_ones_are_listed(
         self, field: str
@@ -323,6 +333,8 @@ class TestTheSameMeaningInEveryForm:
         assert resolved["parameterization_check"] == toResolvedConfig(
             ParameterizationCheckConfig()
         )
+        assert resolved["analyses"] is None
+        assert resolved["stopping"] == []
 
     def test_the_resolved_form_is_json_compatible(self) -> None:
         resolved = toResolvedConfig(validateConfig(StudyConfig, FULL))

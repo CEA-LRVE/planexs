@@ -35,3 +35,29 @@ def isolatedPolicyKind(monkeypatch: pytest.MonkeyPatch) -> KindTable:
             copy.register(original.lookup(name))
     monkeypatch.setattr("planexs.core.KindTable._DEFAULT_TABLE", table)
     return table
+
+
+@pytest.fixture
+def componentKinds(monkeypatch: pytest.MonkeyPatch) -> KindTable:
+    """The process-wide kind table, swapped for a copy that keeps every entry, for one test.
+
+    A registered name is permanent, so a probe that a test registers must never reach the real
+    registries: the contract tests of the `analysis` and `stopping` kinds count what is in
+    them.
+    Unlike `isolatedPolicyKind`, no kind starts empty here: the real analyses, criteria, goals
+    and policies are all in the copy, so a study can be built with a real component next to a
+    probe. The vocabulary is a copy too, and `monkeypatch` swaps the real table back.
+    """
+    real = KindTable.default()
+    source = real.vocabulary
+    vocabulary = CapabilityVocabulary()
+    for tag in source.tags():
+        vocabulary.register(tag, source.describe(tag))
+    table = KindTable(vocabulary)
+    for kind in real.kinds():
+        copy = table.define(kind)
+        original = real.registry(kind)
+        for name in original.names():
+            copy.register(original.lookup(name))
+    monkeypatch.setattr("planexs.core.KindTable._DEFAULT_TABLE", table)
+    return table

@@ -189,7 +189,7 @@ What the decision gives up:
 4. [ ] Need resolution (P6-05) and the recipes of the first goals (P6-07, P6-08).
 5. [ ] Study construction picks the recipe or checks the given policy, and stores the resolved
    policy (P6-09, P6-15). The policy state goes into the snapshot (P8-06).
-6. [ ] Default analyses, and the compatibility check of analyses before they run (P7-11).
+6. [x] Default analyses, and the compatibility check of analyses before they run (P7-11).
 7. [ ] Delete the legacy switch with the legacy facade (P11-01).
 8. [ ] Review the contents of the recipes with the numbers of the use-case tests (D-9, after
    Phase 9).

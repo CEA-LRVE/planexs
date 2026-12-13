@@ -36,8 +36,11 @@ class ExploreGoal(AbstractGoal[ExploreGoalConfig]):
     The numbers, the size of the initial design, are the `recipe` setting of the configuration
     and not the code of the recipe.
 
-    It proposes no default analysis yet: the analyses that answer it are written with the
-    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
+    **Default analysis.** What an exploration produces is a model, so the analysis that
+    answers it is a check of how well the model has learned: the leave-one-out diagnostics
+    (`loo_cross_validation_v1`; `defaultAnalyses`, below). Parameter importance is not a
+    default, because it cannot be computed on a search space that has constraints, and a
+    default that fails on a valid study is worse than none; a caller who wants it lists it.
 
     What the configuration cannot say, because it depends on the problem, is checked in
     `validateAgainst`: every outcome that is named must be an outcome of the problem. Any
@@ -74,6 +77,20 @@ class ExploreGoal(AbstractGoal[ExploreGoalConfig]):
             policy, written with the numbers of `config.recipe`.
         """
         return exploreRecipes(problem, self.config.recipe)
+
+    def defaultAnalyses(self) -> list[dict[str, Any]]:
+        """The analyses that answer this goal: the leave-one-out diagnostics of the model that
+        the exploration has learned.
+
+        They need a surrogate that has an exact Gaussian posterior, which the recipe of this
+        goal has, and the study checks that its components can supply one before the analysis
+        runs.
+
+        Returns:
+            A list of one new dictionary, `{"type": "loo_cross_validation_v1"}`, whose
+            settings are the defaults of the analysis' own schema.
+        """
+        return [{"type": "loo_cross_validation_v1"}]
 
     def effectiveOutcomes(self, problem: Problem) -> tuple[str, ...]:
         """The names of the outcomes to learn, once the goal is checked against `problem`.

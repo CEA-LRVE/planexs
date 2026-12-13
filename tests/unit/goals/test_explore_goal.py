@@ -292,13 +292,13 @@ class TestTheGoalIsRegistered:
     def test_its_label_names_the_registered_type(self) -> None:
         assert makeGoal().label == "goal 'explore_v1'"
 
-    def test_it_proposes_one_recipe_and_no_analysis_yet(self) -> None:
+    def test_it_proposes_one_recipe_and_the_leave_one_out_diagnostics(self) -> None:
         # The recipe came with roadmap task P6-08 (`test_explore_goal_recipes.py` has what is
-        # in it); the analyses come with Phase 7.
+        # in it); the analysis came with P7-11 (`test_default_analyses.py` has the rest).
         goal = makeGoal()
 
         assert len(goal.recipes(makeProblem())) == 1
-        assert goal.defaultAnalyses() == []
+        assert goal.defaultAnalyses() == [{"type": "loo_cross_validation_v1"}]
 
     def test_it_keeps_the_configuration_it_was_made_with(self) -> None:
         config = ExploreGoalConfig(outcomes=["yield"])

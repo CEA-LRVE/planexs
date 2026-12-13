@@ -58,8 +58,11 @@ class OptimizeGoal(AbstractGoal[OptimizeGoalConfig]):
     the goal supports one. The numbers, the size of the initial design, are the `recipe`
     setting of the configuration and not the code of the recipe.
 
-    It proposes no default analysis yet: the analyses that answer it are written with the
-    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
+    **Default analysis.** For one scalar objective, the best point that was observed
+    (`best_observed_v1`; `defaultAnalyses`, below): it reads the trials and needs no model, so
+    it answers whatever policy drives the study. For several unweighted objectives the answer
+    is a Pareto front, which is not written yet (roadmap task P7-03), and the goal proposes no
+    analysis for them until it is.
     """
 
     @property
@@ -135,6 +138,22 @@ class OptimizeGoal(AbstractGoal[OptimizeGoalConfig]):
             written with the numbers of `config.recipe`.
         """
         return optimizeRecipes(problem, self.config.recipe)
+
+    def defaultAnalyses(self) -> list[dict[str, Any]]:
+        """The analyses that answer this goal: the best observed point, for a scalar objective.
+
+        It needs no surrogate, so a study driven by random search can run it. The best
+        point judged by a model, `best_posterior_mean_v1`, is not a default: it needs a
+        surrogate, which an opaque policy does not have, and a caller who wants it lists it.
+        Several unweighted objectives are a Pareto problem, whose analysis is not written yet
+        (roadmap task P7-03), so for them the goal proposes none.
+
+        Returns:
+            A list of one new dictionary, `{"type": "best_observed_v1"}`, for one outcome or
+            for outcomes that `weights` turns into one preference, and an empty list for a
+            Pareto problem.
+        """
+        return [{"type": "best_observed_v1"}] if self._isScalar() else []
 
     def _isScalar(self) -> bool:
         """Whether the goal has one scalar objective: one outcome, or several that `weights`

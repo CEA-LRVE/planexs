@@ -12,9 +12,11 @@ roadmap task P8-06). It is built from a study configuration and writes one back
 what it resolved to (`Study.describe`; roadmap task P6-15). It hands out its surrogate
 (`Study.surrogate`; roadmap task P6-14). It asks the policy for suggestions and checks every
 one against the problem before it records anything (`Study.ask`, `checkSuggestions`; roadmap
-task P6-10). Roadmap Phase 6 adds the operations one task at a time: construction, history,
-ask, tell, fail, abandon, attach, surrogate access and the configuration round trip are here,
-and the seed derivation follows.
+task P6-10). It runs analyses on its state (`Study.analyze`) and evaluates its stopping
+criteria (`Study.shouldStop`, which answers with a `StudyStopDecision`; roadmap task P7-11).
+Roadmap Phase 6 adds the operations one task at a time: construction, history, ask, tell,
+fail, abandon, attach, surrogate access and the configuration round trip are here, and the
+seed derivation follows.
 
 The rule of this layer: it may import `planexs.core`, `planexs.domain`, `planexs.goals`,
 `planexs.surrogates`, `planexs.policies`, `planexs.analyses`, `planexs.stopping`,
@@ -29,17 +31,25 @@ This layer defines no kind of component, so there is nothing to register here.
 from planexs.study import (
     History,
     Study,
+    StudyStopDecision,
+    StudySurrogateProvider,
     checkSuggestions,
     describeStudy,
     exportComponentStates,
     importComponentStates,
+    resolveComponentList,
+    resolveGivenComponent,
 )
 
 __all__ = [
     "History",
     "Study",
+    "StudyStopDecision",
+    "StudySurrogateProvider",
     "checkSuggestions",
     "describeStudy",
     "exportComponentStates",
     "importComponentStates",
+    "resolveComponentList",
+    "resolveGivenComponent",
 ]

@@ -307,13 +307,13 @@ class TestTheGoalIsRegistered:
     def test_its_label_names_the_registered_type(self) -> None:
         assert makeGoal().label == "goal 'level_set_v1'"
 
-    def test_it_proposes_two_recipes_and_no_analysis_yet(self) -> None:
+    def test_it_proposes_two_recipes_and_the_level_set_estimate(self) -> None:
         # The recipes came with roadmap task P6-08 (`test_level_set_goal_recipes.py` has what
-        # is in them); the analyses come with Phase 7.
+        # is in them); the analysis came with P7-11 (`test_default_analyses.py` has the rest).
         goal = makeGoal(outcome=BINARY)
 
         assert len(goal.recipes(makeProblem())) == 2
-        assert goal.defaultAnalyses() == []
+        assert goal.defaultAnalyses() == [{"type": "level_set_estimate_v1"}]
 
     def test_it_keeps_the_configuration_it_was_made_with(self) -> None:
         config = LevelSetGoalConfig(outcome=BINARY, level=0.4)

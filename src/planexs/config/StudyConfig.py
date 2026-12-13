@@ -6,30 +6,33 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# The `analyses`, `goals`, `policies` and `stopping` imports below are for their effect: the
+# `analysis`, `goal`, `policy` and `stopping` kinds are defined, and their components
+# registered, by importing their packages, and a `ComponentOf` field looks its component up in
+# the registry of its kind each time it validates a value (specification 5.12). Without them, a
+# process that imports only this module would fail to read a goal by name.
+from planexs.analyses import analysisRegistry  # noqa: F401
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.ComponentOf import ComponentOf
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.ParameterizationCheckConfig import ParameterizationCheckConfig
 from planexs.domain.Problem import Problem
-
-# Imported for their effect: the `goal` and `policy` kinds are defined, and their components
-# registered, by importing their packages, and a `ComponentOf` field looks its component up in
-# the registry of its kind each time it validates a value (specification 5.12). Without them, a
-# process that imports only this module would fail to read a goal by name.
 from planexs.goals import goalRegistry  # noqa: F401
 from planexs.policies import policyRegistry  # noqa: F401
+from planexs.stopping import stoppingRegistry  # noqa: F401
 
 
 class StudyConfig(BaseModel):
     """What it takes to build a study, written as data (specification 5.12, FR18, FR26).
 
     A study configuration holds the parts that make a study and nothing else: the `problem`,
-    the `goal`, optionally the `policy`, the `seed`, the `runtime` settings and the tolerances
-    of the parameterization check. It is read from a Python mapping, from JSON or from YAML
-    with the same meaning (`readConfig` gives the mapping, `validateConfig` reads it), and
-    `Study.fromConfig` builds the study it describes. `Study.toConfig` writes the same shape
-    back, with every default written out (specification 3.4), so a configuration that was
-    written by a person and one that a study wrote are the same kind of document::
+    the `goal`, optionally the `policy`, the `seed`, the `runtime` settings, the tolerances of
+    the parameterization check, the `analyses` that the study runs when it is given none and
+    the `stopping` criteria that it evaluates. It is read from a Python mapping, from JSON or
+    from YAML with the same meaning (`readConfig` gives the mapping, `validateConfig` reads
+    it), and `Study.fromConfig` builds the study it describes. `Study.toConfig` writes the same
+    shape back, with every default written out (specification 3.4), so a configuration that
+    was written by a person and one that a study wrote are the same kind of document::
 
         problem:
           search_space:
@@ -44,16 +47,16 @@ class StudyConfig(BaseModel):
 
     The goal and the policy are components: each is selected by its registered `type`, and
     its own fields and the components nested in it are validated against their schemas, to any
-    depth, with the full path of a mistake (`policy.surrogate.kernel.nu`). The problem is
-    validated as the domain validates it, with its parameters, constraints and outcomes read
-    through their registered types. An unknown field is an error, so a misspelled setting is
-    never ignored.
+    depth, with the full path of a mistake (`policy.surrogate.kernel.nu`). So is each analysis
+    and each stopping criterion, which are lists of components (`stopping[1].n_trials`). The
+    problem is validated as the domain validates it, with its parameters, constraints and
+    outcomes read through their registered types. An unknown field is an error, so a
+    misspelled setting is never ignored.
 
     **What is not here.** The history of the trials is not configuration: a study built from
     a configuration is empty, and the data is attached or told afterwards (the snapshot of
-    specification 5.11 holds the history). The analyses and the stopping criteria that a study
-    runs have no place in the study yet (roadmap tasks P7-11 and P8-07), so a configuration
-    that lists them is refused as an unknown field.
+    specification 5.11 holds the history). A study `name` is not here either (roadmap task
+    P8-07), so a configuration that has one is refused as an unknown field.
 
     Attributes:
         problem: What can be varied and what is measured.
@@ -71,6 +74,11 @@ class StudyConfig(BaseModel):
         runtime: The precision, the device and the determinism of the study.
         parameterization_check: The tolerances with which the study checks that a
             parameterization is legal for the problem.
+        analyses: The analyses that `Study.analyze` runs when it is given none, each a
+            registered analysis selected by its `type`, or `None` for the default analyses of
+            the goal. `Study.toConfig` always writes the list that the study runs.
+        stopping: The stopping criteria that `Study.shouldStop` evaluates, each a registered
+            criterion selected by its `type`. Empty when none is configured.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -124,5 +132,29 @@ class StudyConfig(BaseModel):
             "The tolerances of the check that a parameterization is legal for the problem. "
             "The default is the default of ParameterizationCheckConfig: written once, in that "
             "schema."
+        ),
+    )
+    analyses: list[Annotated[ComponentConfig, ComponentOf("analysis")]] | None = Field(
+        default=None,
+        description=(
+            "The analyses that the study runs when it is asked to analyze with no argument: "
+            "a list of configurations of registered analyses, each selected by its 'type' "
+            "(for example 'best_observed_v1'), with the components nested in it. The default "
+            "is null, which means the default analyses of the goal, the ones that answer it, "
+            "so that a caller who states only the problem and the goal gets an answer. An "
+            "empty list is a study that runs none. Whether an analysis can run on the study's "
+            "components is checked when it runs, not when the study is built, because the "
+            "model that an analysis reads can be chosen at the call (specification 5.10)."
+        ),
+    )
+    stopping: list[Annotated[ComponentConfig, ComponentOf("stopping")]] = Field(
+        default_factory=list,
+        description=(
+            "The stopping criteria that the study evaluates when it is asked whether it can "
+            "stop: a list of configurations of registered criteria, each selected by its "
+            "'type' (for example 'max_trials_v1'). The study can stop as soon as one of them "
+            "says so. The default is an empty list: a study that is configured with no "
+            "criterion never says that it can stop, because only the caller knows what "
+            "budget or what resolution is enough (specification 5.10, FR28)."
         ),
     )

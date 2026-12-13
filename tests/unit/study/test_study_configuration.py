@@ -56,7 +56,16 @@ BINARY = Outcome(name="phase", type="binary")
 
 RANDOM = {"type": "random_policy_v1", "design": {"type": "sobol_v1", "n_points": 4}}
 
-KEYS = ["problem", "goal", "policy", "seed", "runtime", "parameterization_check"]
+KEYS = [
+    "problem",
+    "goal",
+    "policy",
+    "seed",
+    "runtime",
+    "parameterization_check",
+    "analyses",
+    "stopping",
+]
 
 YAML_STUDY = """\
 problem:
@@ -436,12 +445,15 @@ class TestFromConfig:
             Study.fromConfig(bad)  # type: ignore[arg-type]
 
     def test_an_unknown_field_is_refused_and_named(self) -> None:
-        data = {**Study(problemOf(), maximize()).toConfig(), "stopping": {}}
+        # `analyses` and `stopping` were the unknown fields of this test until P7-11 gave them
+        # a place in the study; a study `name` still has none (roadmap task P8-07).
+        data = {**Study(problemOf(), maximize()).toConfig(), "name": "run-1"}
 
         with pytest.raises(ConfigError) as raised:
             Study.fromConfig(data)
 
-        assert raised.value.field_path == "stopping"
+        assert raised.value.field_path == "name"
+        assert "Unknown field" in str(raised.value)
         assert "the study configuration" in str(raised.value)
 
     def test_a_missing_goal_is_refused_and_named(self) -> None:

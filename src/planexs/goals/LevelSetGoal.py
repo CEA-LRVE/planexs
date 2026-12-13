@@ -47,8 +47,9 @@ class LevelSetGoal(AbstractGoal[LevelSetGoalConfig]):
     process is never taken for a binary outcome. The numbers, the size of the initial design,
     are the `recipe` setting of the configuration and not the code of the recipe.
 
-    It proposes no default analysis yet: the analyses that answer it are written with the
-    analyses (Phase 7), and until then the contract's default, which proposes nothing, applies.
+    **Default analysis.** The level-set estimate (`level_set_estimate_v1`) answers it, for a
+    continuous outcome and for a binary one alike (`defaultAnalyses`, below): `Study.analyze`
+    runs it when it is given none.
 
     What the configuration cannot say, because it depends on the kind of the outcome, is
     checked in `validateAgainst`: the outcome must exist and be continuous or binary, a
@@ -89,6 +90,20 @@ class LevelSetGoal(AbstractGoal[LevelSetGoalConfig]):
             written with the numbers of `config.recipe`.
         """
         return levelSetRecipes(problem, self.config.recipe)
+
+    def defaultAnalyses(self) -> list[dict[str, Any]]:
+        """The analyses that answer this goal: the level-set estimate, which classifies a
+        sample of the search space as above, below or uncertain and gives the boundary.
+
+        It reads the level and the outcome from this goal, so one analysis serves a continuous
+        outcome and a binary one. It needs a surrogate of the outcome, and the study checks
+        that its components can supply one before the analysis runs.
+
+        Returns:
+            A list of one new dictionary, `{"type": "level_set_estimate_v1"}`, whose settings
+            are the defaults of the analysis' own schema.
+        """
+        return [{"type": "level_set_estimate_v1"}]
 
     def effectiveLevel(self, problem: Problem) -> float:
         """The level the boundary is drawn at, once the goal is checked against `problem`.

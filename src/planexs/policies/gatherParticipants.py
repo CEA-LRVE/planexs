@@ -24,6 +24,10 @@ _PROBLEM_LABEL = "problem"
 #: The kind of the policy itself, which is a component like the ones it holds.
 _POLICY_KIND = "policy"
 
+#: The kind whose component a study's analyses read the model of, and that can be replaced by
+#: another for one run (`gatherParticipants`, `surrogate`).
+_SURROGATE_KIND = "surrogate"
+
 
 def gatherParticipants(
     problem: Problem,
@@ -31,6 +35,7 @@ def gatherParticipants(
     policy: ResolvedComponent[ComponentEntry],
     *,
     encoder: EncoderConfig | None = None,
+    surrogate: ResolvedComponent[ComponentEntry] | None = None,
 ) -> list[Participant]:
     """Gathers everyone who takes part in the compatibility check of a study with this
     policy: the problem, the goal, the policy and the components it holds (specification
@@ -49,6 +54,16 @@ def gatherParticipants(
       its registry entry (`nestedComponents`): the design, surrogate, acquisition and
       optimizer of a composed policy, and the kernel, likelihood and fitter of the surrogate.
 
+    **A surrogate of another choice.** An analysis reads a model, and a study can fit one that
+    is not its policy's: another kernel, an exact GP for a study driven by random search, a
+    classifier of a binary outcome (`Study.surrogate`, `Study.analyze`). The model the analysis
+    reads is then that surrogate, and the policy's own must not vouch for it: an analysis of a
+    Gaussian posterior would pass the check on the strength of a policy's GP while it ran on a
+    classifier. So, given `surrogate`, the policy's own surrogate and everything nested in it
+    are left out, and the surrogate given and its nested components take their place, after the
+    other components of the policy. The policy's design, acquisition and optimizer stay: they
+    are what the problem's needs are met by.
+
     Nothing is validated here beyond what is needed to gather: the policy is already resolved
     (its components exist and their settings are valid), and that the goal fits the problem is
     a check of its own, made when the study is built (ADR-0013).
@@ -66,12 +81,15 @@ def gatherParticipants(
             default of `EncoderConfig` for a policy that has none: the check then assumes what
             the policy will do, and a study, which does not import the encoding layer, needs
             nothing else. Given, it is used as it is.
+        surrogate: A surrogate, resolved as `resolveComponent` returns it, that takes the place
+            of the policy's own in the check. Left out, the policy's own stays.
 
     Returns:
         The participants, as a list in the order above.
 
     Raises:
-        RegistryError: if a component of the policy names a kind that is not defined.
+        RegistryError: if a component of the policy or the surrogate names a kind that is not
+            defined.
         ConfigError: if the policy names a component that is not registered, which can only
             happen if it was resolved against a registry other than the current one.
     """
@@ -87,10 +105,46 @@ def gatherParticipants(
         goal,
         DeclaredParticipant.fromEntry(_POLICY_KIND, policy.entry),
     ]
+    replaced = _replacedBy(policy, surrogate)
     for kind, config in nestedComponents(policy.config):
+        if id(config) in replaced:
+            continue
         entry = table.registry(kind).lookup(config.type)
         participants.append(DeclaredParticipant.fromEntry(kind, entry))
+    if surrogate is not None:
+        participants.append(DeclaredParticipant.fromEntry(_SURROGATE_KIND, surrogate.entry))
+        for kind, config in nestedComponents(surrogate.config):
+            entry = table.registry(kind).lookup(config.type)
+            participants.append(DeclaredParticipant.fromEntry(kind, entry))
     return participants
+
+
+def _replacedBy(
+    policy: ResolvedComponent[ComponentEntry],
+    surrogate: ResolvedComponent[ComponentEntry] | None,
+) -> frozenset[int]:
+    """The components of the policy that a surrogate of another choice takes the place of:
+    its own surrogate, and every component nested in that.
+
+    The components are told apart by identity, because `nestedComponents` yields the very
+    objects that the policy's configuration holds, and two components of one kind can be equal.
+
+    Args:
+        policy: The policy as `resolveComponent` returned it.
+        surrogate: The surrogate that replaces the policy's own, or `None`.
+
+    Returns:
+        The `id` of each configuration object to leave out. Empty when `surrogate` is `None`,
+        and for a policy that holds no surrogate (random search).
+    """
+    if surrogate is None:
+        return frozenset()
+    replaced: set[int] = set()
+    for kind, config in nestedComponents(policy.config):
+        if kind == _SURROGATE_KIND:
+            replaced.add(id(config))
+            replaced.update(id(nested) for _, nested in nestedComponents(config))
+    return frozenset(replaced)
 
 
 def _encoderOf(policy: ResolvedComponent[ComponentEntry]) -> EncoderConfig:
