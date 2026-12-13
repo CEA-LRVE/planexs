@@ -8,7 +8,10 @@ organized around the `stopping` kind of components: the contract that every crit
 (`stoppingRegistry`) and the registration decorator (`registerStopping`). The criteria
 themselves arrive one task at a time in roadmap Phase 7. The first is `max_trials_v1`
 (`MaxTrials`, with its settings in `MaxTrialsConfig`): stop when the completed trials reach a
-configured count.
+configured count. The second is `no_improvement_v1` (`NoImprovement`, with its settings in
+`NoImprovementConfig`): stop when the best observed value, in the direction of the goal, has
+not improved by more than a configured relative amount over a configured number of completed
+trials.
 
 The rule of this layer: it may import `core`, `domain`, `surrogates`, `goals` and `analyses`
 (specification 5.1). A criterion is given the read-only state that an analysis is given
@@ -19,6 +22,6 @@ for below. A module that registers a criterion must be imported here, one line p
 the criterion is silently unregistered (specification 5.12, 10.6).
 """
 
-from planexs.stopping import MaxTrials, stoppingRegistry
+from planexs.stopping import MaxTrials, NoImprovement, stoppingRegistry
 
-__all__ = ["MaxTrials", "stoppingRegistry"]
+__all__ = ["MaxTrials", "NoImprovement", "stoppingRegistry"]

@@ -101,7 +101,7 @@ class TestImportingThePackage:
         assert result.returncode == 0, result.stderr
         return result.stdout.strip()
 
-    def test_it_defines_the_kind_and_registers_the_first_criterion(self) -> None:
+    def test_it_defines_the_kind_and_registers_the_criteria(self) -> None:
         program = (
             "import planexs.stopping\n"
             "from planexs.core.KindTable import KindTable\n"
@@ -109,7 +109,8 @@ class TestImportingThePackage:
             "print('stopping' in table.kinds(), table.registry('stopping').names())\n"
         )
 
-        assert self.run(program) == "True ['max_trials_v1']"
+        # One name for each criterion of the package: roadmap tasks P7-08 and P7-09.
+        assert self.run(program) == "True ['max_trials_v1', 'no_improvement_v1']"
 
     def test_importing_the_registration_decorator_alone_defines_the_kind(self) -> None:
         # A plugin imports `registerStopping` and nothing else of the layer.
