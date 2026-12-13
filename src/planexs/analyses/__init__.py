@@ -32,6 +32,16 @@ Whether the surrogate can be trusted about what it has not seen is `loo_cross_va
 completed trial predicted from all the others, its standardized residual and the empirical
 coverage at configured levels. It returns a `LooCrossValidationResult` of
 `OutcomeCrossValidation` records, which hold `HeldOutPoint`s.
+The answer to a goal with several outcomes and no preference between them is
+`pareto_front_v1` (`ParetoFront`, with its settings in `ParetoFrontConfig`): the completed
+trials that no other trial beats in every objective at once, compared by what they measured or
+by the surrogate's posterior mean at their points, each objective in its own direction. It
+returns a `ParetoFrontResult` of `FrontObjective`s and `ParetoPoint`s, and is built from
+`FrontObjectives` (what a front is of, and which points it admits), `nonDominatedMask` (which
+points nothing beats) and `selectParetoFront`. The outcome constraints of a goal are applied by
+`meetsOutcomeConstraints`, and the outcomes an analysis reads are checked by
+`requireOutcomesCovered`, which the best-point analyses share. The analyses that predict at the
+points of the completed trials share `groupTrialsByParameterization` and `predictRankedPoints`.
 What the surrogate predicts on a grid or a slice is `prediction_grid_v1` (`PredictionGrid`,
 with its settings in `PredictionGridConfig` and `PredictionAxisConfig`): the chosen
 parameters vary along the axes, the others are held at a configured value or their default,
@@ -47,6 +57,7 @@ from planexs.analyses import (
     LevelSetEstimate,
     LooCrossValidation,
     ParameterImportance,
+    ParetoFront,
     PredictionGrid,
     analysisRegistry,
 )
@@ -57,6 +68,7 @@ __all__ = [
     "LevelSetEstimate",
     "LooCrossValidation",
     "ParameterImportance",
+    "ParetoFront",
     "PredictionGrid",
     "analysisRegistry",
 ]

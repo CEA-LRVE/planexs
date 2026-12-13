@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-
 from planexs.analyses.AbstractAnalysis import AbstractAnalysis
 from planexs.analyses.AnalysisState import AnalysisState
 from planexs.analyses.BestPointResult import BestPointResult
 from planexs.analyses.BestPosteriorMeanConfig import BestPosteriorMeanConfig
+from planexs.analyses.groupTrialsByParameterization import groupTrialsByParameterization
 from planexs.analyses.parameterizationKey import parameterizationKey
+from planexs.analyses.predictRankedPoints import predictRankedPoints
 from planexs.analyses.RankedPoint import RankedPoint
 from planexs.analyses.registerAnalysis import registerAnalysis
 from planexs.analyses.sampleCandidateParameterizations import sampleCandidateParameterizations
 from planexs.analyses.ScalarObjective import ScalarObjective
 from planexs.analyses.selectBestPoint import selectBestPoint
 from planexs.analyses.SurrogateProvider import SurrogateProvider
-from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
 from planexs.encoding.ParameterEncoding import LevelValue
 from planexs.surrogates.Surrogate import Surrogate
@@ -103,7 +102,7 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
             objective.requireCovered(
                 surrogate.outcome_names, component=self.label, covered_by="the surrogate"
             )
-            groups = _groupByParameterization(completed)
+            groups = groupTrialsByParameterization(completed)
             candidates = [parameters for parameters, _ in groups]
             if self.config.candidates == "observed_and_sample":
                 seen = {parameterizationKey(parameters) for parameters in candidates}
@@ -112,7 +111,7 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
                     for parameters in self._sampleParameterizations(state, surrogate)
                     if parameterizationKey(parameters) not in seen
                 )
-            points = _rankedPoints(surrogate, candidates, [ids for _, ids in groups])
+            points = predictRankedPoints(surrogate, candidates, [ids for _, ids in groups])
         return selectBestPoint(
             points,
             objective,
@@ -153,55 +152,3 @@ class BestPosteriorMean(AbstractAnalysis[BestPosteriorMeanConfig, BestPointResul
             suggestion="use candidates 'observed', or check that the constraints of the "
             "search space leave a feasible region",
         )
-
-
-def _groupByParameterization(
-    trials: Sequence[Trial],
-) -> list[tuple[Mapping[str, LevelValue], tuple[int, ...]]]:
-    """Groups completed trials by parameterization: a model predicts one value per point.
-
-    Args:
-        trials: The completed trials, in the order they were made.
-
-    Returns:
-        One entry per distinct parameterization, in the order of its first trial: the
-        parameterization and the identifiers of every trial that evaluated it.
-    """
-    groups: dict[
-        tuple[tuple[str, LevelValue], ...], tuple[Mapping[str, LevelValue], list[int]]
-    ] = {}
-    for trial in trials:
-        _, ids = groups.setdefault(
-            parameterizationKey(trial.parameters), (trial.parameters, [])
-        )
-        ids.append(trial.id)
-    return [(parameters, tuple(ids)) for parameters, ids in groups.values()]
-
-
-def _rankedPoints(
-    surrogate: Surrogate,
-    parameterizations: Sequence[Mapping[str, LevelValue]],
-    trial_ids: Sequence[tuple[int, ...]],
-) -> list[RankedPoint]:
-    """Predicts the outcomes at the points and pairs each with its trials.
-
-    Args:
-        surrogate: The fitted surrogate.
-        parameterizations: The points to predict, observed ones first.
-        trial_ids: For the first points, the trials that evaluated each, in the same order. The
-            points after them (the sample) are no trial's.
-
-    Returns:
-        One ranked point for each parameterization, with the posterior mean and the standard
-        deviation of every outcome the surrogate covers.
-    """
-    prediction = surrogate.predict(parameterizations)
-    return [
-        RankedPoint(
-            parameters=parameters,
-            values={name: prediction.mean[name][index] for name in prediction.outcomes},
-            std={name: prediction.std[name][index] for name in prediction.outcomes},
-            trial_ids=trial_ids[index] if index < len(trial_ids) else (),
-        )
-        for index, parameters in enumerate(parameterizations)
-    ]

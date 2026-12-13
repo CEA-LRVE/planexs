@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import operator
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Self
 
+from planexs.analyses.meetsOutcomeConstraints import meetsOutcomeConstraints
+from planexs.analyses.requireOutcomesCovered import requireOutcomesCovered
 from planexs.core.ConfigError import ConfigError
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.OptimizeGoalConfig import OptimizeGoalConfig
 from planexs.goals.OutcomeConstraint import OutcomeConstraint
-
-#: What each comparator of an outcome constraint says about a value and its bound.
-_COMPARATORS = {"<=": operator.le, ">=": operator.ge}
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,17 +118,9 @@ class ScalarObjective:
             ConfigError: if an outcome that the goal optimizes or constrains is missing. The
                 message names it and lists those that exist.
         """
-        missing = [name for name in self.outcomesNeeded() if name not in available]
-        if missing:
-            raise ConfigError(
-                f"The goal optimizes or constrains the outcomes {missing!r}, which "
-                f"{covered_by} does not cover. It covers: "
-                f"{', '.join(map(repr, available)) or 'none'}.",
-                component=component,
-                field_path="goal.outcomes",
-                suggestion=f"use {covered_by} that covers every outcome of the goal, or "
-                "change the goal",
-            )
+        requireOutcomesCovered(
+            self.outcomesNeeded(), available, component=component, covered_by=covered_by
+        )
 
     def score(self, values: Mapping[str, float]) -> float:
         """The value of a point for the goal: the weighted sum of its outcomes, each in its
@@ -156,7 +146,4 @@ class ScalarObjective:
             `True` if every constraint holds (a bound itself is met: `<=` and `>=` are not
             strict), and also if there is no constraint.
         """
-        return all(
-            _COMPARATORS[constraint.comparator](values[constraint.outcome], constraint.bound)
-            for constraint in self.constraints
-        )
+        return meetsOutcomeConstraints(self.constraints, values)
