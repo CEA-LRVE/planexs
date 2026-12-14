@@ -109,8 +109,10 @@ class TestImportingThePackage:
             "print('stopping' in table.kinds(), table.registry('stopping').names())\n"
         )
 
-        # One name for each criterion of the package: roadmap tasks P7-08 and P7-09.
-        assert self.run(program) == "True ['max_trials_v1', 'no_improvement_v1']"
+        # One name for each criterion of the package: roadmap tasks P7-08, P7-09 and P7-10.
+        assert self.run(program) == (
+            "True ['level_set_resolved_v1', 'max_trials_v1', 'no_improvement_v1']"
+        )
 
     def test_importing_the_registration_decorator_alone_defines_the_kind(self) -> None:
         # A plugin imports `registerStopping` and nothing else of the layer.

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from planexs.analyses.AnalysisState import AnalysisState
 from planexs.analyses.ScalarObjective import ScalarObjective
+from planexs.analyses.SurrogateProvider import SurrogateProvider
 from planexs.domain.TrialState import TrialState
 from planexs.stopping.AbstractStoppingCriterion import AbstractStoppingCriterion
 from planexs.stopping.NoImprovementConfig import NoImprovementConfig
@@ -60,12 +61,15 @@ class NoImprovement(AbstractStoppingCriterion[NoImprovementConfig]):
     for a Pareto goal, before it runs. It supports no tag.
     """
 
-    def evaluate(self, state: AnalysisState) -> StopDecision:
+    def evaluate(
+        self, state: AnalysisState, provider: SurrogateProvider | None = None
+    ) -> StopDecision:
         """Compares the best value now with the best value before the last `window` completed
         trials.
 
         Args:
             state: The read-only state of the study.
+            provider: Ignored: this criterion reads the trials and not the model.
 
         Returns:
             The decision: `stop` is `True` if there are more than `window` completed trials, a

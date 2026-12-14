@@ -196,8 +196,11 @@ class Study:
     reason. `shouldStop()` evaluates them and answers with a `StudyStopDecision`: the study
     can stop as soon as any one criterion says so. The study reports the answer and never
     stops the caller's loop itself. Unlike an analysis, a criterion is checked when the study
-    is built, because nothing can change what it reads afterwards. A study configured with no
-    criterion never says that it can stop.
+    is built, because nothing can change what it reads afterwards. A criterion that reads the
+    model (`level_set_resolved_v1`) asks for the policy's own surrogate, from the same cache
+    as `surrogate()`, so it needs a policy that has one, and a study driven by random search
+    is refused when it is built. A study configured with no criterion never says that it can
+    stop.
 
     **The seed** feeds every random stream of the study through the derivation of `RngTree`
     (specification 3.7, 5.11). When none is given, entropy is drawn from the operating system,
@@ -830,6 +833,11 @@ class Study:
         how far each is from firing). A study configured with no criterion answers
         `stop=False`, and says that it has none.
 
+        A criterion that reads the model asks for the policy's own surrogate, which is fitted
+        at the first request and kept (`surrogate()` shares the cache), so asking whether to
+        stop and then asking for the next suggestions fits one model, not two, and a
+        criterion that reads only the trials never pays for a fit.
+
         The study reports the answer and never stops the caller's loop by itself: what to do
         with it is the caller's choice. Reading the state changes nothing, and asking twice
         with no change of a trial in between gives the same answer.
@@ -838,7 +846,8 @@ class Study:
             The decision, which carries the history version it was made on.
         """
         state = self._analysisState()
-        decisions = [criterion.evaluate(state) for criterion in self._criteria]
+        provider = StudySurrogateProvider(lambda: self.surrogate())
+        decisions = [criterion.evaluate(state, provider) for criterion in self._criteria]
         return StudyStopDecision.combine(decisions, history_version=state.history_version)
 
     def resolvedPolicyConfig(self) -> dict[str, Any]:

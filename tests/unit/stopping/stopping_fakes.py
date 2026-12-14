@@ -15,6 +15,7 @@ from pydantic import Field, create_model
 
 from planexs import Real, SearchSpace
 from planexs.analyses.AnalysisState import AnalysisState
+from planexs.analyses.SurrogateProvider import SurrogateProvider
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.KindTable import KindTable
 from planexs.core.resolveComponent import resolveComponent
@@ -120,7 +121,9 @@ def fakeConfig(name: str) -> type[ComponentConfig]:
 class FakeBehaviour(AbstractStoppingCriterion[Any]):
     """What the fake criteria share: stop when enough trials have failed."""
 
-    def evaluate(self, state: AnalysisState) -> StopDecision:
+    def evaluate(
+        self, state: AnalysisState, provider: SurrogateProvider | None = None
+    ) -> StopDecision:
         """Stops when the number of failed trials is `failures` or more, and says the count."""
         failed = len(state.trialsIn(TrialState.failed))
         return StopDecision(

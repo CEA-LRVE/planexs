@@ -40,3 +40,29 @@ def isolatedStoppingKind(monkeypatch: pytest.MonkeyPatch) -> KindTable:
             copy.register(original.lookup(name))
     monkeypatch.setattr("planexs.core.KindTable._DEFAULT_TABLE", table)
     return table
+
+
+@pytest.fixture
+def kindsWithStandIns(monkeypatch: pytest.MonkeyPatch) -> KindTable:
+    """The process-wide kind table, swapped for a copy that keeps every entry, for one test.
+
+    A registered name is permanent, so the stand-in analysis that a test registers must never
+    reach the real registry: the contract test of the `analysis` kind counts what is in it.
+    Unlike `isolatedStoppingKind`, no kind starts empty: the real criteria and the real
+    analyses are in the copy, so a criterion can be built with a stand-in estimate nested in
+    it and still be looked up by its real name. The vocabulary is a copy too. `monkeypatch`
+    swaps the real table back, which is left exactly as it was.
+    """
+    real = KindTable.default()
+    source = real.vocabulary
+    vocabulary = CapabilityVocabulary()
+    for tag in source.tags():
+        vocabulary.register(tag, source.describe(tag))
+    table = KindTable(vocabulary)
+    for kind in real.kinds():
+        copy = table.define(kind)
+        original = real.registry(kind)
+        for name in original.names():
+            copy.register(original.lookup(name))
+    monkeypatch.setattr("planexs.core.KindTable._DEFAULT_TABLE", table)
+    return table

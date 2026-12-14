@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from planexs.analyses.AnalysisState import AnalysisState
+from planexs.analyses.SurrogateProvider import SurrogateProvider
 from planexs.domain.TrialState import TrialState
 from planexs.stopping.AbstractStoppingCriterion import AbstractStoppingCriterion
 from planexs.stopping.MaxTrialsConfig import MaxTrialsConfig
@@ -34,11 +35,14 @@ class MaxTrials(AbstractStoppingCriterion[MaxTrialsConfig]):
     to every goal.
     """
 
-    def evaluate(self, state: AnalysisState) -> StopDecision:
+    def evaluate(
+        self, state: AnalysisState, provider: SurrogateProvider | None = None
+    ) -> StopDecision:
         """Counts the completed trials of the state against the budget.
 
         Args:
             state: The read-only state of the study.
+            provider: Ignored: this criterion reads the trials and not the model.
 
         Returns:
             The decision: `stop` is `True` if the number of completed trials is at least

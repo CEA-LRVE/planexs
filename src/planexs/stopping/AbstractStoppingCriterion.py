@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Generic, Self, TypeVar
 
 from planexs.analyses.AnalysisState import AnalysisState
+from planexs.analyses.SurrogateProvider import SurrogateProvider
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.Problem import Problem
@@ -27,8 +28,8 @@ class AbstractStoppingCriterion(ABC, Generic[ConfigT]):
 
     It has one operation, `evaluate`, which receives the read-only state of the study
     (`AnalysisState`, the same view that an analysis gets: the problem, the goal, every trial
-    in every state, the version of the history, the ask index and the random sources) and
-    returns a `StopDecision`.
+    in every state, the version of the history, the ask index and the random sources) and,
+    for a criterion that reads the model, a `SurrogateProvider`, and returns a `StopDecision`.
 
     **A criterion never changes the study, and never stops it.** It reads the state and
     returns a value; the history is as it was before. The study reports the answer and the
@@ -38,10 +39,18 @@ class AbstractStoppingCriterion(ABC, Generic[ConfigT]):
     takes it from the sources of the state (`AnalysisState.seedFor` and `generatorFor`), never
     from a global state.
 
-    **It sees the state and nothing else.** The kind table of the specification gives a
-    criterion "the read-only study state", where an analysis gets the state and, on demand, a
-    surrogate. A criterion that has to read the model, such as one that stops on a resolved
-    level set, needs an addition to this contract, which belongs to the task that writes it.
+    **It sees the state, and the model only if it asks.** Most criteria read the trials and
+    nothing else (`max_trials_v1`, `no_improvement_v1`) and ignore the provider. One that has
+    to read the model, such as `level_set_resolved_v1`, which stops on a resolved level set,
+    asks the provider for it, as an analysis does, and so pays for a fit only when it needs
+    one; the study fits at the first request and keeps the surrogate, so the criterion reads
+    the same model that the policy uses and that the analyses read (specification 5.13). The
+    specification's table of kinds gives a criterion "the read-only study state" and an
+    analysis the state and, on demand, a surrogate: this is the addition that the table does
+    not show, made by roadmap task P7-10 because a resolved level set cannot be read from the
+    trials. The parameter is optional so that a criterion that never reads the model, and a
+    caller that has no study (a test), can leave it out; `Study.shouldStop` always passes it,
+    and a criterion that needs the model and is given none says so with a `ConfigError`.
 
     **Construction.** The registry entry's builder is `fromConfig`. A criterion is built for a
     problem and a goal, and with the runtime settings of the study, like an analysis: what it
@@ -139,7 +148,9 @@ class AbstractStoppingCriterion(ABC, Generic[ConfigT]):
         return stoppingRegistry().lookup(self._config.type).supports
 
     @abstractmethod
-    def evaluate(self, state: AnalysisState) -> StopDecision:
+    def evaluate(
+        self, state: AnalysisState, provider: SurrogateProvider | None = None
+    ) -> StopDecision:
         """Evaluates the criterion on the state of a study.
 
         The criterion reads the state and returns a value, and changes nothing. The decision
@@ -150,11 +161,17 @@ class AbstractStoppingCriterion(ABC, Generic[ConfigT]):
         Args:
             state: The read-only state of the study: the problem, the goal, every trial, the
                 version of the history, the ask index and the random sources.
+            provider: How to ask the study for its fitted surrogate, if the criterion reads
+                the model. A criterion that reads only the trials ignores it. The study
+                always passes one, and it is `None` only when no study is evaluating the
+                criterion, so a criterion that needs the model and gets `None` raises a
+                `ConfigError`.
 
         Returns:
             The decision, an immutable value.
 
         Raises:
             ConfigError: if the state is one that the criterion cannot be evaluated on, for
-                example a goal of a type it does not answer. The error names the criterion.
+                example a goal of a type it does not answer, or if the criterion needs the
+                model and `provider` is `None`. The error names the criterion.
         """

@@ -28,6 +28,7 @@ from stopping_fakes import (
 
 import planexs.stopping  # noqa: F401
 from planexs.analyses.AnalysisState import AnalysisState
+from planexs.analyses.SurrogateProvider import SurrogateProvider
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.core.KindTable import KindTable
 from planexs.core.RegistryError import RegistryError
@@ -49,7 +50,9 @@ class MinimalConfig(ComponentConfig):
 class MinimalCriterion(AbstractStoppingCriterion[MinimalConfig]):
     """The least a criterion has to define: how it evaluates."""
 
-    def evaluate(self, state: AnalysisState) -> StopDecision:
+    def evaluate(
+        self, state: AnalysisState, provider: SurrogateProvider | None = None
+    ) -> StopDecision:
         """A decision that never stops, and says who made it and from which history."""
         return StopDecision(
             criterion=self.config.type,

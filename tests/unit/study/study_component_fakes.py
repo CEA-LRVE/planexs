@@ -163,10 +163,14 @@ def defineProbeCriterion(
         """Says what it is told to say, and records the state."""
 
         seen: ClassVar[list[AnalysisState]] = []
+        providers: ClassVar[list[SurrogateProvider | None]] = []
 
-        def evaluate(self, state: AnalysisState) -> StopDecision:
-            """Records the state and answers with the configured decision."""
+        def evaluate(
+            self, state: AnalysisState, provider: SurrogateProvider | None = None
+        ) -> StopDecision:
+            """Records the state and the provider, and answers with the configured decision."""
             type(self).seen.append(state)
+            type(self).providers.append(provider)
             completed = len(state.trialsIn(TrialState.completed))
             return StopDecision(
                 criterion=self.config.type,

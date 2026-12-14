@@ -11,7 +11,10 @@ themselves arrive one task at a time in roadmap Phase 7. The first is `max_trial
 configured count. The second is `no_improvement_v1` (`NoImprovement`, with its settings in
 `NoImprovementConfig`): stop when the best observed value, in the direction of the goal, has
 not improved by more than a configured relative amount over a configured number of completed
-trials.
+trials. The third is `level_set_resolved_v1` (`LevelSetResolved`, with its settings in
+`LevelSetResolvedConfig`): stop when the share of candidates that the level-set estimate
+cannot place on one side of the level falls below a configured threshold. It is the one
+criterion that reads the model, through the `SurrogateProvider` that `evaluate` may be given.
 
 The rule of this layer: it may import `core`, `domain`, `surrogates`, `goals` and `analyses`
 (specification 5.1). A criterion is given the read-only state that an analysis is given
@@ -22,6 +25,6 @@ for below. A module that registers a criterion must be imported here, one line p
 the criterion is silently unregistered (specification 5.12, 10.6).
 """
 
-from planexs.stopping import MaxTrials, NoImprovement, stoppingRegistry
+from planexs.stopping import LevelSetResolved, MaxTrials, NoImprovement, stoppingRegistry
 
-__all__ = ["MaxTrials", "NoImprovement", "stoppingRegistry"]
+__all__ = ["LevelSetResolved", "MaxTrials", "NoImprovement", "stoppingRegistry"]
