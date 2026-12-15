@@ -7,9 +7,10 @@ without state stores nothing and is not called when the states are given back; w
 stored is refused when it is exported; and a document that names a path the study does not have
 is refused and changes nothing.
 
-`Study.save` and `Study.load` are task P8-07. Here `documentOf` writes the snapshot that a
-study of this stage can write, with the states that the study gives, and `studyOf` builds a new
-study from the loaded document. The repositories are the real ones.
+`Study.save` and `Study.load` came with task P8-07, and `test_study_save_load.py` runs the
+same through them. Here `documentOf` writes the snapshot by hand, with the states that the
+study gives, and `studyOf` builds a new study from the loaded document, so that these tests
+stay about the states alone. The repositories are the real ones.
 
 The counter counts the changes of trials that it is told of, so that its state is something the
 public operations of the study make.

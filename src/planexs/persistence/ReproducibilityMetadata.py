@@ -117,18 +117,44 @@ class ReproducibilityMetadata(BaseModel):
         return self
 
     @staticmethod
-    def captureCurrentEnvironment(random_seed: int) -> ReproducibilityMetadata:
-        """Builds a `ReproducibilityMetadata` for *right now*: looks up the
-        installed version of every package in `TRACKED_PACKAGES` (recording
-        `"not installed"` for one that is absent, e.g. `botorch` before
-        Phase 2), timestamps it in UTC, and pairs it with `random_seed`
-        (already resolved to a concrete value by the caller; see
-        `AxBackend.__init__`, which generates one when the user leaves it as
-        `None`, precisely so it can be recorded here instead of staying an
-        unreproducible `None`).
+    def captureEnvironment(seed_entropy: int, *, seed_given: bool) -> ReproducibilityMetadata:
+        """Builds the record for *right now*, for a study whose seed may have been drawn.
 
-        The seed is recorded as both `random_seed` and `seed_entropy`: it is the only seed
-        of the study that this method is for, so it is also the entropy.
+        It looks up the installed version of every package in `TRACKED_PACKAGES` (recording
+        `"not installed"` for one that is absent), stamps the record with the current time in
+        UTC, and pairs it with the entropy of the study's `RngTree`. A study that was given no
+        seed still has entropy, drawn from the operating system, and that is what makes it
+        replayable, so the entropy is recorded whether or not the caller chose it; whether the
+        caller did is the information that `random_seed` keeps (ADR-0014 decision 4).
+
+        Args:
+            seed_entropy: The entropy of the study's `RngTree`: the seed the caller gave or the
+                entropy that was drawn, a non-negative integer.
+            seed_given: Whether the caller gave the seed. `True` records it as `random_seed`
+                too, and `False` records `random_seed` as `None`.
+
+        Returns:
+            The record, stamped with the current time.
+        """
+        library_versions = {package: installedVersion(package) for package in TRACKED_PACKAGES}
+        return ReproducibilityMetadata(
+            seed_entropy=seed_entropy,
+            random_seed=seed_entropy if seed_given else None,
+            library_versions=library_versions,
+            planexs_version=library_versions["planexs"],
+            created_at=datetime.now(UTC),
+        )
+
+    @staticmethod
+    def captureCurrentEnvironment(random_seed: int) -> ReproducibilityMetadata:
+        """Builds a `ReproducibilityMetadata` for *right now*, for a seed that the caller
+        gave: looks up the installed version of every package in `TRACKED_PACKAGES`
+        (recording `"not installed"` for one that is absent), timestamps it in UTC, and pairs
+        it with `random_seed`.
+
+        The seed is recorded as both `random_seed` and `seed_entropy`: it is the only seed of
+        the study that this method is for, so it is also the entropy. A study that may have
+        drawn its seed uses `captureEnvironment`, which also says whether the caller gave it.
 
         Args:
             random_seed: The seed of the study, a non-negative integer.
@@ -136,11 +162,4 @@ class ReproducibilityMetadata(BaseModel):
         Returns:
             The record, stamped with the current time.
         """
-        library_versions = {package: installedVersion(package) for package in TRACKED_PACKAGES}
-        return ReproducibilityMetadata(
-            seed_entropy=random_seed,
-            random_seed=random_seed,
-            library_versions=library_versions,
-            planexs_version=library_versions["planexs"],
-            created_at=datetime.now(UTC),
-        )
+        return ReproducibilityMetadata.captureEnvironment(random_seed, seed_given=True)

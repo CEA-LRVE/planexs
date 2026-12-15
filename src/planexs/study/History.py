@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from numbers import Integral
 from typing import Any
 
 from pydantic import JsonValue
 
+from planexs.core.ConfigError import ConfigError
 from planexs.core.TrialStateError import TrialStateError
 from planexs.domain.Observation import Observation
 from planexs.domain.Trial import Trial
@@ -52,6 +53,66 @@ class History:
         self._trials: list[Trial] = []
         self._next_id = 0
         self._version = 0
+
+    @classmethod
+    def restore(cls, trials: Sequence[Trial], version: int) -> History:
+        """Rebuilds a history from the trials and the version that a snapshot stored.
+
+        A snapshot is the one place where a history comes from outside: the trials are
+        already in the states they were saved in, so nothing is replayed and no change is
+        counted. What cannot be derived from the trials is the version (it grew when a trial
+        was added and again when it left the pending state, so a trial that was asked and
+        then told counts twice and one that was attached counts once), and it is given. The
+        history is then exactly as it was when it was saved, and goes on from there: the next
+        trial has the next id and the next change the next version.
+
+        The two things that this class relies on are checked, because a history that broke
+        them would mislead everything that reads it: the ids are the numbers 0, 1, 2, ... in
+        order (an id is the position of its trial), and the version is one that a history of
+        these trials can have: at least the number of trials, and at most that number plus the
+        number of trials that are not pending. Whether the trials fit a problem is not this
+        class's to say (it knows none).
+
+        Args:
+            trials: Every trial, in every state, in order of id.
+            version: The version of the history when it was saved.
+
+        Returns:
+            The new history, holding its own list of the trials.
+
+        Raises:
+            ConfigError: if the ids are not 0, 1, 2, ... in order, or the version is outside
+                the range that these trials allow. The message names the field.
+        """
+        ids = [trial.id for trial in trials]
+        for position, trial_id in enumerate(ids):
+            if trial_id != position:
+                raise ConfigError(
+                    f"The trials of a history must have the ids 0, 1, 2, ... in order, "
+                    f"because an id is the position of its trial, but the trial at position "
+                    f"{position} has the id {trial_id}. The ids are {ids}.",
+                    component="history",
+                    field_path="trials",
+                    suggestion="restore the trials of a snapshot as they were saved, in order",
+                )
+        settled = sum(1 for trial in trials if trial.state is not TrialState.pending)
+        if isinstance(version, bool) or not (
+            isinstance(version, Integral) and len(trials) <= version <= len(trials) + settled
+        ):
+            raise ConfigError(
+                f"The version of a history of {len(trials)} trials, {settled} of them not "
+                f"pending, is between {len(trials)} and {len(trials) + settled}, but it is "
+                f"{version!r}: the version grows by one when a trial is added and by one when "
+                "a trial leaves the pending state.",
+                component="history",
+                field_path="history_version",
+                suggestion="restore the version that was saved with the trials",
+            )
+        history = cls()
+        history._trials = list(trials)
+        history._next_id = len(trials)
+        history._version = int(version)
+        return history
 
     @property
     def version(self) -> int:

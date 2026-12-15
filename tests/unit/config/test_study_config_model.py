@@ -43,6 +43,7 @@ MINIMAL: dict[str, Any] = {
 RANDOM = {"type": "random_policy_v1", "design": {"type": "sobol_v1", "n_points": 4}}
 
 KEYS = [
+    "name",
     "problem",
     "goal",
     "policy",
@@ -236,7 +237,8 @@ class TestTheSettings:
 
 class TestUnknownFields:
     @pytest.mark.parametrize(
-        "field", ["name", "recipe", "history", "optimizer", "polcy", "analysis", "stop"]
+        "field",
+        ["recipe", "history", "optimizer", "polcy", "analysis", "stop", "format_version"],
     )
     def test_an_unknown_top_level_field_is_refused_and_the_known_ones_are_listed(
         self, field: str
@@ -373,3 +375,30 @@ class TestTheRegistriesAreFilled:
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.split() == ["OptimizeGoalConfig", "RandomPolicyConfig"]
+
+
+class TestTheName:
+    """A study may be named; a configuration without a name has none (roadmap task P8-07)."""
+
+    def test_a_configuration_with_no_name_has_none(self) -> None:
+        assert read().name is None
+
+    def test_a_name_is_kept(self) -> None:
+        assert read(name="yield-campaign-3").name == "yield-campaign-3"
+
+    def test_a_null_name_is_a_study_with_none(self) -> None:
+        assert read(name=None).name is None
+
+    @pytest.mark.parametrize("bad", [3, 2.5, ["a"], {"a": 1}, True, b"name"])
+    def test_a_name_that_is_not_a_string_is_refused_with_its_path(self, bad: object) -> None:
+        assert refused(name=bad).field_path == "name"
+
+    def test_the_resolved_configuration_writes_the_name_first_with_its_default(self) -> None:
+        resolved = toResolvedConfig(read())
+        assert next(iter(resolved)) == "name"
+        assert resolved["name"] is None
+
+    def test_the_field_is_described_with_its_default(self) -> None:
+        field = StudyConfig.model_fields["name"]
+        assert field.default is None
+        assert field.description and "null" in field.description

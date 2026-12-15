@@ -25,12 +25,13 @@ from planexs.stopping import stoppingRegistry  # noqa: F401
 class StudyConfig(BaseModel):
     """What it takes to build a study, written as data (specification 5.12, FR18, FR26).
 
-    A study configuration holds the parts that make a study and nothing else: the `problem`,
-    the `goal`, optionally the `policy`, the `seed`, the `runtime` settings, the tolerances of
-    the parameterization check, the `analyses` that the study runs when it is given none and
-    the `stopping` criteria that it evaluates. It is read from a Python mapping, from JSON or
-    from YAML with the same meaning (`readConfig` gives the mapping, `validateConfig` reads
-    it), and `Study.fromConfig` builds the study it describes. `Study.toConfig` writes the same
+    A study configuration holds the parts that make a study and nothing else: its `name` if
+    the caller gave it one, the `problem`, the `goal`, optionally the `policy`, the `seed`, the
+    `runtime` settings, the tolerances of the parameterization check, the `analyses` that the
+    study runs when it is given none and the `stopping` criteria that it evaluates. It is
+    read from a Python mapping, from JSON or from YAML with the same meaning (`readConfig`
+    gives the mapping, `validateConfig` reads it), and `Study.fromConfig` builds the study it
+    describes. `Study.toConfig` writes the same
     shape back, with every default written out (specification 3.4), so a configuration that
     was written by a person and one that a study wrote are the same kind of document::
 
@@ -55,10 +56,12 @@ class StudyConfig(BaseModel):
 
     **What is not here.** The history of the trials is not configuration: a study built from
     a configuration is empty, and the data is attached or told afterwards (the snapshot of
-    specification 5.11 holds the history). A study `name` is not here either (roadmap task
-    P8-07), so a configuration that has one is refused as an unknown field.
+    specification 5.11 holds the history), and so are the counters and the state of the
+    components, which a snapshot stores and a configuration does not.
 
     Attributes:
+        name: The name the caller gave the study, or `None` when it has none. A name is a
+            label for the people who keep several studies: nothing in a study depends on it.
         problem: What can be varied and what is measured.
         goal: The configuration of the goal: what the study is for. A registered goal
             selected by its `type`. It has no default, because which goal suits a study is the
@@ -83,6 +86,17 @@ class StudyConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    name: str | None = Field(
+        default=None,
+        strict=True,
+        description=(
+            "The name of the study, a label for the people who keep several studies, or null "
+            "when it has none. It is stored in the snapshot and changes nothing about how the "
+            "study behaves. The default is null: a name that the caller did not choose would "
+            "mean nothing, so none is made up (ADR-0014). A name that is given must say "
+            "something: it is not blank."
+        ),
+    )
     problem: Problem = Field(
         description=(
             "What can be varied and what is measured: the search space (its parameters and "

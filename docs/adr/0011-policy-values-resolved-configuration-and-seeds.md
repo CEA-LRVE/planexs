@@ -159,9 +159,9 @@ What it gives up:
 2. [ ] Build the random-number tree in `core` (P1-13) and the torch helpers that turn its
    integers into generators (P3-02); give each component of a study its derived generator
    (P6-13).
-3. [ ] Build component configuration and resolution (P1-09, P1-10) and the runtime settings
+3. [x] Build component configuration and resolution (P1-09, P1-10) and the runtime settings
    (P1-14), then store the resolved configuration and the seed entropy in the snapshot
-   (P8-02) and expose it through `describe()`, `toConfig()` and `fromConfig()` (P6-15).
+   (P8-02, P8-07) and expose it through `describe()`, `toConfig()` and `fromConfig()` (P6-15).
 4. [ ] Move the baselined values into configuration as their files are rewritten (for
    example P3-03, P3-05 and P3-06), deleting the matching baseline lines, and bring the
    baseline to zero (P11-13).

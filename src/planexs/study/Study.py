@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from numbers import Integral
 from typing import Any, Self, TypeVar, overload
@@ -29,6 +30,9 @@ from planexs.domain.Trial import Trial
 from planexs.domain.TrialState import TrialState
 from planexs.goals.AbstractGoal import AbstractGoal
 from planexs.goals.goalRegistry import goalRegistry
+from planexs.persistence.AbstractRepository import AbstractRepository
+from planexs.persistence.EnvironmentDifference import EnvironmentDifference
+from planexs.persistence.ReproducibilityMetadata import ReproducibilityMetadata
 from planexs.policies.AbstractPolicy import AbstractPolicy
 from planexs.policies.chooseRecipe import chooseRecipe
 from planexs.policies.gatherParticipants import gatherParticipants
@@ -36,6 +40,7 @@ from planexs.policies.resolvePolicy import resolvePolicy
 from planexs.policies.StudyStateView import StudyStateView
 from planexs.stopping.AbstractStoppingCriterion import AbstractStoppingCriterion
 from planexs.stopping.stoppingRegistry import stoppingRegistry
+from planexs.study.buildSnapshot import buildSnapshot
 from planexs.study.checkSuggestions import checkSuggestions
 from planexs.study.describeStudy import describeStudy
 from planexs.study.exportComponentStates import exportComponentStates
@@ -43,6 +48,8 @@ from planexs.study.History import History
 from planexs.study.importComponentStates import importComponentStates
 from planexs.study.resolveComponentList import resolveComponentList
 from planexs.study.resolveGivenComponent import resolveGivenComponent
+from planexs.study.resolveRepository import resolveRepository
+from planexs.study.restoreHistory import restoreHistory
 from planexs.study.StudyStopDecision import StudyStopDecision
 from planexs.study.StudySurrogateProvider import StudySurrogateProvider
 from planexs.surrogates.buildSurrogate import buildSurrogate
@@ -53,6 +60,8 @@ from planexs.surrogates.SurrogateCache import SurrogateCache
 from planexs.surrogates.surrogateRegistry import surrogateRegistry
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
+
+logger = logging.getLogger(__name__)
 
 
 class Study:
@@ -259,11 +268,13 @@ class Study:
         parameterization_check: ParameterizationCheckConfig | Mapping[str, Any] | None = None,
         analyses: Sequence[Mapping[str, Any] | ComponentConfig] | None = None,
         stopping: Sequence[Mapping[str, Any] | ComponentConfig] | None = None,
+        name: str | None = None,
     ) -> None:
         """Builds the study: validates the goal, resolves the policy and creates it.
 
         Raises:
-            ConfigError: if `problem` is not a `Problem`, `goal` not a goal, `policy`,
+            ConfigError: if `problem` is not a `Problem`, `goal` not a goal, `name` neither
+                `None` nor a text that says something, `policy`,
                 `runtime` or `parameterization_check` not a mapping or a configuration, the
                 goal does not fit the problem, the seed is not a non-negative integer, or the
                 policy or one of the settings does not validate, or `analyses` or `stopping`
@@ -284,6 +295,7 @@ class Study:
             "goal",
             "build it from a registered goal, such as `OptimizeGoal(...)`",
         )
+        _requireName(name)
         goal.validateAgainst(problem)
         settings = _settings(
             RuntimeConfig,
@@ -341,9 +353,44 @@ class Study:
         self._policy: AbstractPolicy[Any] = resolved.entry.builder(
             resolved.config, problem=problem, goal=goal, runtime=settings
         )
+        self._name = name
+        self._reproducibility = ReproducibilityMetadata.captureEnvironment(
+            self._random_sources.entropy, seed_given=seed is not None
+        )
+        self._environment_differences: tuple[EnvironmentDifference, ...] = ()
         self._history = History()
         self._ask_count = 0
         self._explicit_surrogates = SurrogateCache()
+
+    @property
+    def name(self) -> str | None:
+        """The name the caller gave the study, or `None` (a stored value: cheap, snake_case).
+
+        A label for the people who keep several studies: nothing in a study depends on it.
+        """
+        return self._name
+
+    @property
+    def reproducibility(self) -> ReproducibilityMetadata:
+        """Where the study came from: its seed, the versions of the libraries it was created
+        with and when (a stored value: cheap, snake_case).
+
+        It describes the environment that created the study, not the one that last saved it:
+        it is captured when the study is built and a loaded study keeps the record of its
+        snapshot (ADR-0014 decision 4).
+        """
+        return self._reproducibility
+
+    @property
+    def environment_differences(self) -> tuple[EnvironmentDifference, ...]:
+        """The packages whose installed version differs from the one the study was created
+        with, found when it was loaded (a stored value: cheap, snake_case).
+
+        Empty for a study that was built and not loaded, and for one loaded into the
+        environment that created it. A difference is information and never a failure, and it
+        was logged at `WARNING` when the study was loaded (specification 5.11).
+        """
+        return self._environment_differences
 
     @property
     def problem(self) -> Problem:
@@ -911,22 +958,24 @@ class Study:
             parameterization_check=parts.parameterization_check,
             analyses=parts.analyses,
             stopping=parts.stopping,
+            name=parts.name,
         )
 
     def toConfig(self) -> dict[str, Any]:
         """The resolved configuration of the study: complete and JSON-compatible
         (specification 3.4, 5.12, FR26).
 
-        It has the keys of `StudyConfig`, in its order: `problem`, `goal`, `policy`, `seed`,
-        `runtime`, `parameterization_check`, `analyses` and `stopping`. Every default is
-        written out and every nested component is written in full with its own `type`, so the
-        dictionary alone says what runs, and a later change of a default or of a recipe in the
-        code cannot change a study that was built from it. The policy is always the one that
-        runs, whether it was given or chosen from a recipe, and the seed is always a number:
-        the one that was given, or the entropy that was drawn when none was, so that the
-        configuration rebuilds the same random streams. The analyses are always the list that
-        the study runs, also when the default analyses of the goal produced it, for the same
-        reason as the policy: what a goal proposes is not part of what a stored study means.
+        It has the keys of `StudyConfig`, in its order: `name`, `problem`, `goal`, `policy`,
+        `seed`, `runtime`, `parameterization_check`, `analyses` and `stopping`. Every default
+        is written out and every nested component is written in full with its own `type`, so
+        the dictionary alone says what runs, and a later change of a default or of a recipe in
+        the code cannot change a study that was built from it. The policy is always the one
+        that runs, whether it was given or chosen from a recipe, and the seed is always a
+        number: the one that was given, or the entropy that was drawn when none was, so that
+        the configuration rebuilds the same random streams. The analyses are always the list
+        that the study runs, also when the default analyses of the goal produced it, for the
+        same reason as the policy: what a goal proposes is not part of what a stored study
+        means.
         `json.dumps` writes it, `writeConfig` saves it as JSON or YAML, and `Study.fromConfig`
         of it builds a study whose `toConfig` is equal to this one.
 
@@ -940,6 +989,7 @@ class Study:
         """
         return toResolvedConfig(
             StudyConfig(
+                name=self._name,
                 problem=self._problem,
                 goal=self._goal.config,
                 policy=self._resolved_policy.config,
@@ -986,6 +1036,171 @@ class Study:
             self._resolved_policy,
             recipe_position=self._recipe_position,
         )
+
+    def save(
+        self, repository: AbstractRepository[Any] | Mapping[str, Any] | ComponentConfig
+    ) -> None:
+        """Saves the study to a repository as one snapshot document (specification 5.11, FR11,
+        FR12; ADR-0014).
+
+        The document holds everything that a study is and everything that has happened to it,
+        as plain data: the name, the problem, the goal, the resolved policy, analyses and
+        stopping criteria, the runtime settings and the tolerances of the parameterization
+        check, every trial in every state (a pending trial is stored as pending), the version
+        of the history, the number of asks made so far, the state that each component keeps of
+        its own (`componentStates`), where the study came from (`reproducibility`) and the
+        manifest of the registered components in use, with the plugin that provided each. The
+        configuration is written resolved, as `toConfig` writes it, so a later release that
+        changes a default or a recipe cannot change what the document means. What is not
+        stored is derived from it and is rebuilt on demand: the fitted surrogate and the
+        tensors made of the trials (ADR-0014 decision 8).
+
+        Saving reads the study and changes nothing in it: not the history, not the counters,
+        not the components. It replaces the document that the repository holds, whole or not
+        at all (`AbstractRepository`). The reproducibility record is the one captured when the
+        study was built, so a study that is loaded, continued and saved again still says where
+        it began.
+
+        Args:
+            repository: Where to save. A repository object, or the configuration of one: a
+                mapping whose `type` is the registered name of a repository, as in
+                `{"type": "json_v1", "path": "study.json"}`, or a validated configuration.
+                A path alone is not a repository, because the study picks no medium on its
+                own (specification 3.3).
+
+        Raises:
+            ConfigError: if `repository` is a path or another thing that is not a repository
+                or its configuration, names no registered repository or does not validate; if
+                a component exported a state that a snapshot cannot hold; or if the medium
+                cannot be written. The message names the field or the medium, and the
+                document that was stored before is then unchanged.
+        """
+        target = resolveRepository(repository)
+        snapshot = buildSnapshot(
+            name=self._name,
+            problem=self._problem,
+            goal=self._goal,
+            policy=self._resolved_policy,
+            analyses=self._analyses,
+            stopping=self._stopping,
+            runtime=self._runtime,
+            parameterization_check=self._parameterization_check,
+            recipe_position=self._recipe_position,
+            trials=self._history.trials(),
+            history_version=self._history.version,
+            ask_count=self._ask_count,
+            component_states=self.componentStates(),
+            reproducibility=self._reproducibility,
+        )
+        target.save(snapshot)
+        logger.info(
+            "Saved the study to %s: %d trials, %d asks.",
+            target.location,
+            len(snapshot.trials),
+            snapshot.ask_count,
+        )
+
+    @classmethod
+    def load(
+        cls, repository: AbstractRepository[Any] | Mapping[str, Any] | ComponentConfig
+    ) -> Self:
+        """Rebuilds a study from the snapshot that a repository holds, and nothing else
+        (specification 5.11, FR11, FR12; ADR-0014).
+
+        The document is read as plain data and checked before anything is built, in this
+        order: it is brought to the current format version if it is older (a newer one is
+        refused, naming both versions), the registered components that it names are checked
+        against the registries (every missing one is reported together, each with the plugin
+        that provided it when that is known), and it is validated as a snapshot. Loading never
+        imports a plugin and executes no code from the document; a component that is missing
+        is reported, and importing its plugin is the caller's act (`loadPlugins`).
+
+        The study is then built from the configuration that the document holds, through
+        `fromConfig`, so it is checked as a built study always is. That configuration is
+        resolved and is used as it is: no recipe is run, the goal is not asked for its default
+        analyses, and no default of the installed version is applied to a field that the
+        document holds (ADR-0014 decision 2). Then what has happened to the study is put back
+        without replaying it:
+
+        - **the history**, every trial in the state it was saved in and the version of the
+          history, after each trial is checked against the problem: its parameterization must
+          be legal and its observation must be for the problem's outcomes;
+        - **the ask counter**, which keys every random stream, so that the next ask draws from
+          the streams that an uninterrupted study would;
+        - **the name, the recipe position and the reproducibility record**, as they were: the
+          record says where the study began and is not replaced by the environment that
+          loaded it;
+        - **the state of each component**, given back by `restoreComponentStates`.
+
+        No component is told of any trial: the state that a policy keeps of the history is in
+        the snapshot, and telling it again would count the trials twice. A pending trial is
+        pending, and the loaded study accepts `tell`, `fail` and `abandon` for it as the saved
+        one did. The first ask after a load refits the surrogate, because the cache is empty:
+        the fit is derived from the history, the configuration and the seed (ADR-0014 decision
+        8).
+
+        A difference between the libraries that created the study and the ones installed now
+        is logged at `WARNING` and kept as `environment_differences`; it never stops the load.
+
+        Args:
+            repository: Where to load from, as for `save`: a repository object, or a mapping
+                with the registered `type` of one and its settings, or a validated
+                configuration.
+
+        Returns:
+            The study, with the history, the counters and the component states of the
+            snapshot. It shares nothing with the repository.
+
+        Raises:
+            ConfigError: if `repository` is not a repository or its configuration, nothing is
+                stored or the medium cannot be read, the document is not a valid snapshot (an
+                unknown or missing field, a wrong type, a format version this planexs does not
+                read, a configuration that does not validate against the installed schemas),
+                a trial is not legal for the problem, or a state is filed under a path that
+                names no component. The message names the medium and the path of the field.
+            RegistryError: if the document names a component that is not registered here. The
+                message lists every such component with its plugin when known.
+            CompatibilityError: if the stored policy or a stored criterion has a need that no
+                participant of the study meets in this environment.
+        """
+        source = resolveRepository(repository)
+        loaded = source.loadWithReport()
+        snapshot = loaded.snapshot
+        parts = validateConfig(
+            StudyConfig,
+            {
+                "name": snapshot.name,
+                "problem": snapshot.problem,
+                "goal": snapshot.goal,
+                "policy": snapshot.policy,
+                "seed": snapshot.reproducibility.seed_entropy,
+                "runtime": snapshot.runtime,
+                "parameterization_check": snapshot.parameterization_check,
+                "analyses": list(snapshot.analyses),
+                "stopping": list(snapshot.stopping),
+            },
+            label=f"the study stored in {source.location}",
+        )
+        study = cls.fromConfig(parts)
+        study._history = restoreHistory(
+            snapshot.trials,
+            snapshot.history_version,
+            problem=study._problem,
+            check=study._parameterization_check,
+            where=source.location,
+        )
+        study._ask_count = snapshot.ask_count
+        study._recipe_position = snapshot.recipe_position
+        study._reproducibility = snapshot.reproducibility
+        study._environment_differences = loaded.environment_differences
+        study.restoreComponentStates(snapshot.component_states)
+        logger.info(
+            "Loaded the study from %s: %d trials, %d asks.",
+            source.location,
+            len(snapshot.trials),
+            snapshot.ask_count,
+        )
+        return study
 
     def componentStates(self) -> dict[str, JsonValue]:
         """The state of each component of the study that has one, by component path: what the
@@ -1120,6 +1335,27 @@ class Study:
         )
         self._policy.trialChanged(moved, previous)
         return moved
+
+
+def _requireName(name: object) -> None:
+    """Checks that the name of a study is `None` or a text that says something.
+
+    Args:
+        name: What the caller gave as the name of the study.
+
+    Raises:
+        ConfigError: if it is neither `None` nor a string, or the string is blank. A blank
+            name is not a name: `None` says that the study has none.
+    """
+    if name is None or (isinstance(name, str) and name.strip()):
+        return
+    raise ConfigError(
+        f"The name of a study must be a text that says something, or None for a study that "
+        f"has none, but got {name!r}.",
+        component="study",
+        field_path="name",
+        suggestion="give a name such as 'yield-campaign-3', or leave it out",
+    )
 
 
 def _requireInstance(value: object, expected: type, name: str, how: str) -> None:

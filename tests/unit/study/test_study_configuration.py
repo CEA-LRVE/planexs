@@ -57,6 +57,7 @@ BINARY = Outcome(name="phase", type="binary")
 RANDOM = {"type": "random_policy_v1", "design": {"type": "sobol_v1", "n_points": 4}}
 
 KEYS = [
+    "name",
     "problem",
     "goal",
     "policy",
@@ -446,13 +447,13 @@ class TestFromConfig:
 
     def test_an_unknown_field_is_refused_and_named(self) -> None:
         # `analyses` and `stopping` were the unknown fields of this test until P7-11 gave them
-        # a place in the study; a study `name` still has none (roadmap task P8-07).
-        data = {**Study(problemOf(), maximize()).toConfig(), "name": "run-1"}
+        # a place in the study, and `name` until P8-07. The history is not configuration.
+        data = {**Study(problemOf(), maximize()).toConfig(), "history": []}
 
         with pytest.raises(ConfigError) as raised:
             Study.fromConfig(data)
 
-        assert raised.value.field_path == "name"
+        assert raised.value.field_path == "history"
         assert "Unknown field" in str(raised.value)
         assert "the study configuration" in str(raised.value)
 
