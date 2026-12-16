@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import math
+import re
 import statistics
 from collections.abc import Sequence
 from pathlib import Path
@@ -472,15 +473,27 @@ class TestTheExample:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        module.main(budget=7, study_seeds=(0,), baseline_seeds=(1, 2))
+        module.main(budget=7, study_seed=0, baseline_seeds=(1, 2))
 
         report = capsys.readouterr().out
         for expected in (
             "UC-3",
-            "outcome constraint",
-            "Broke the constraint",
-            "Best feasible point",
+            "1. What the caller writes",
+            "outcome_constraints",
+            "2. The 7 experiments",
+            "3. What the constraint changed",
             "random search",
+            "4. The result",
+            "5. An acquisition that cannot enforce the constraint",
             "not compatible",
         ):
             assert expected in report
+
+        lines = report.splitlines()
+        phases = [
+            line.split()[1] for line in lines if re.match(r"^\s+\d+\s+(design|model)\s", line)
+        ]
+        assert phases == ["design"] * DESIGN_SIZE + ["model"] * 2
+        # The best point of the table and of the map is the one that analyze() reports.
+        assert sum("<- reported by analyze()" in line for line in lines) == 1
+        assert sum(line.count("*") for line in lines if "|" in line) == 1
