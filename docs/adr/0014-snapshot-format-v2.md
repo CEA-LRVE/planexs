@@ -279,5 +279,5 @@ What it gives up:
 5. [x] State of a component in the snapshot (P8-06).
 6. [x] `Study.save` and `Study.load`, with the study name, the reproducibility record captured
    at construction and the resolved default analyses (P8-07, with P7-11).
-7. [ ] Replay determinism test (P8-08).
+7. [x] Replay determinism test (P8-08).
 8. [ ] Delete the 0.1.0 snapshot and repository with the legacy path (P11-01, P11-03).
