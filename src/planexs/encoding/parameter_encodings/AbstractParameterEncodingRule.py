@@ -1,0 +1,212 @@
+"""The contract of the `parameter_encoding` kind of components."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Generic, Self, TypeVar
+
+import torch
+from torch import Tensor
+
+from planexs.core.ComponentConfig import ComponentConfig
+from planexs.domain.parameters.Parameter import Parameter
+from planexs.encoding.EncoderConfig import EncoderConfig
+from planexs.encoding.ParameterEncoding import LevelValue
+
+ConfigT = TypeVar("ConfigT", bound=ComponentConfig)
+
+
+class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
+    """How the values of one parameter are laid out in the unit cube (specification 5.5, 6).
+
+    Each parameter type owns its encoding rules: a concrete subclass of this class, registered
+    with `registerParameterEncoding` under the type's name (the `type` that the parameter's
+    `toDict` writes), together with the configuration schema that holds its settings. A rule
+    object is made for one parameter. It sees only that parameter's own columns, and the
+    encoder places them among the others: every encoded tensor that a rule takes or returns
+    has `n_columns` as its last dimension.
+
+    A subclass provides the column layout (`n_columns`, `is_discrete_ordinal`) and the other
+    abstract methods. `decode` is not overridden: it snaps before it reads, so a relaxed point
+    is always read as a legal one. A subclass that prepares data from the parameter does so in
+    `__init__`, after calling this one.
+
+    What every rule guarantees, and a plugin's must too:
+
+    - The layout does not change once the rule is made, and no method changes the rule or a
+      tensor that it is given.
+    - It is deterministic and draws no random number.
+    - Every encoded value lies in `[0, 1]`.
+    - Encoding a legal value and decoding the result returns that value, and decoding any
+      point of its unit cube returns a legal value.
+
+    `n_columns` may be 0, for a parameter that is not searched (a choice of one value). The
+    encoded tensors are then empty, and decoding one returns that value.
+
+    Args:
+        config: The validated configuration of the rule, an instance of the schema it is
+            registered with.
+        parameter: The parameter to encode, of the type the rule is registered under.
+        options: The policy values of the encoder.
+        dtype: The floating-point type of the tensors the rule creates.
+
+    Attributes:
+        config: The configuration the rule was made with (read-only).
+        parameter: The parameter the rule encodes (read-only).
+        options: The policy values of the encoder (read-only).
+        dtype: The floating-point type of the tensors the rule creates (read-only).
+    """
+
+    def __init__(
+        self,
+        config: ConfigT,
+        parameter: Parameter,
+        options: EncoderConfig,
+        dtype: torch.dtype,
+    ) -> None:
+        """Keeps what the rule is made from."""
+        self._config = config
+        self._parameter = parameter
+        self._options = options
+        self._dtype = dtype
+
+    @classmethod
+    def fromConfig(
+        cls,
+        config: ConfigT,
+        parameter: Parameter,
+        options: EncoderConfig,
+        dtype: torch.dtype,
+    ) -> Self:
+        """The builder of a registered rule: what the registry entry stores as its builder.
+
+        Args:
+            config: The configuration, an instance of the schema that the rule is registered
+                with.
+            parameter: The parameter to encode.
+            options: The policy values of the encoder.
+            dtype: The floating-point type of the tensors the rule creates.
+
+        Returns:
+            The rule, an instance of the class this is called on.
+        """
+        return cls(config, parameter, options, dtype)
+
+    @property
+    def config(self) -> ConfigT:
+        """The configuration of the rule (a stored value: cheap, snake_case)."""
+        return self._config
+
+    @property
+    def parameter(self) -> Parameter:
+        """The parameter the rule encodes (a stored value: cheap, snake_case)."""
+        return self._parameter
+
+    @property
+    def options(self) -> EncoderConfig:
+        """The policy values of the encoder (a stored value: cheap, snake_case)."""
+        return self._options
+
+    @property
+    def dtype(self) -> torch.dtype:
+        """The floating-point type of the tensors (a stored value: cheap, snake_case)."""
+        return self._dtype
+
+    @property
+    @abstractmethod
+    def n_columns(self) -> int:
+        """The number of encoded columns of the parameter, 0 or more (cheap, snake_case)."""
+
+    @property
+    @abstractmethod
+    def is_discrete_ordinal(self) -> bool:
+        """Whether the columns are a continuous relaxation of ordered discrete values (a
+        grid, an ordered choice), so that a relaxed point can be rounded down or up. The
+        encoder counts such a parameter against `EncoderConfig.max_ordinal_columns` (cheap,
+        snake_case).
+        """
+
+    @abstractmethod
+    def encodeValue(self, value: LevelValue) -> Tensor:
+        """Encodes one value of the parameter.
+
+        Args:
+            value: A value of the parameter.
+
+        Returns:
+            A tensor of shape `(n_columns,)`.
+
+        Raises:
+            ParameterValueError: if the value cannot be encoded.
+        """
+
+    @abstractmethod
+    def neutralValue(self) -> Tensor:
+        """The encoding of a conditional parameter that is inactive, and so has no value.
+
+        Returns:
+            A tensor of shape `(n_columns,)`.
+        """
+
+    @abstractmethod
+    def snap(self, x: Tensor) -> Tensor:
+        """Rounds relaxed columns onto the encoding of a legal value.
+
+        Args:
+            x: A tensor of shape `(..., n_columns)`. A value outside `[0, 1]` is allowed and
+                is brought back to a legal one.
+
+        Returns:
+            A new tensor of the same shape and type.
+        """
+
+    @abstractmethod
+    def readValue(self, x: Tensor) -> LevelValue:
+        """Reads the value that a snapped point stands for. Call `decode`, which snaps.
+
+        Args:
+            x: A tensor of shape `(n_columns,)` that `snap` returned.
+
+        Returns:
+            A legal value of the parameter.
+        """
+
+    def decode(self, x: Tensor) -> LevelValue:
+        """Decodes one encoded point, relaxed or not, into a legal value.
+
+        Args:
+            x: A tensor of shape `(n_columns,)`.
+
+        Returns:
+            The value of the snapped point.
+        """
+        return self.readValue(self.snap(x))
+
+    @abstractmethod
+    def sample(self, latent: Tensor) -> Tensor:
+        """Turns uniform draws into encoded points that cover the parameter's values.
+
+        A parameter takes one latent coordinate, whatever its number of columns. The points
+        are not snapped where the parameter is relaxed (a grid): the caller calls `snap` if
+        it wants legal ones.
+
+        Args:
+            latent: A tensor of shape `(n,)` of values in `[0, 1)`.
+
+        Returns:
+            A tensor of shape `(n, n_columns)`.
+        """
+
+    @abstractmethod
+    def roundingNeighbors(self, x: Tensor) -> Tensor:
+        """The legal encodings around one relaxed point, among which a caller can pick one
+        that satisfies the constraints when the nearest one does not.
+
+        Args:
+            x: A tensor of shape `(n_columns,)`.
+
+        Returns:
+            A tensor of shape `(m, n_columns)` with `m >= 1` distinct snapped points: rounded
+            down and up for a discrete ordinal parameter (one point when `x` is already on a
+            level), the snapped point alone otherwise.
+        """

@@ -1634,13 +1634,17 @@ Finish the registry-driven design on the input side (parameter and constraint en
 
 ### P10-01. Parameter-encoding contract and registry
 
-**Size:** S | **Needs:** P3-03, P2-04 | **Spec:** 5.5, 6 | **Status:** todo
+**Size:** S | **Needs:** P3-03, P2-04 | **Spec:** 5.5, 6 | **Status:** done
 
 **Do.** Create the `parameter_encoding` kind: the abstract encoding rules for one parameter type (column layout, encoding a value, decoding with snapping, the neutral value of an inactive conditional parameter, sampling from a uniform latent, rounding neighbours), the registry and `registerParameterEncoding`. Nothing is ported yet.
 
 **Done when.**
-- [ ] tests with a fake rule;
-- [ ] the contract test covers the kind.
+- [x] tests with a fake rule;
+- [x] the contract test covers the kind.
+
+**Note.** Decisions taken by this task, for the owner's review. (1) **Delivered**, in `encoding/parameter_encodings/`: the contract `AbstractParameterEncodingRule`, `parameterEncodingRegistry` and `registerParameterEncoding`; `planexs.encoding` imports the subpackage, so the kind exists as soon as the layer does. (2) **A rule object is made for one parameter.** The registry builder is `fromConfig(config, parameter, options, dtype)`, with `options` the `EncoderConfig` of P3-03. A rule sees only its own columns (the encoder places them), and its column layout is `n_columns` (0 for a parameter that is not searched) and `is_discrete_ordinal` (whether it counts against `max_ordinal_columns`). `decode` is not abstract: it snaps, then calls `readValue`. (3) **No ADR.** Specification 5.5 and 6 already name the kind, and the rule of two is met by the range and choice rules of P10-02 and P10-03. (4) **Evidence.** `tests/unit/encoding/parameter_encodings/` (44 tests, with a fake rule of an angle on a circle and one of a constant), and the contract test case `[default-parameter_encoding]`. The real registry is empty, so that case checks no entry yet: the tests also run the contract checker on a fake registered through the decorator, and on one that breaks the contract. (5) Size: 3 source files and 2 `__init__.py`, about 110 lines of code and 350 with docstrings.
+
+**Findings, not changed.** (a) Specification 5.5 registers a rule under the parameter's type name, and specification 3.7 asks for a new name when results change. An encoding that changes results therefore cannot get a `_v2` without renaming the parameter type. To decide, preferably before P10-02. (b) The encoder settings are reachable through the policy configuration (`encoder`), but the settings of a rule are not: a rule with settings would only ever get its schema defaults (specification 3.4). P10-02 has to give them a place or keep the built-in rules without settings. (c) Code outside the encoder reads the closed `ParameterEncoding.kind` (`gatherParticipants`, `gridAxisLevels`, `EncodedConstraints`, and `categoricalFixedFeatures` in the encoder), so P10-02 and P10-03 must say how a plugin's type appears to it. The contract has no hook for categorical enumeration yet, which the P10-03 card adds. (d) A computed parameter (`derived`) cannot be decoded from columns of its own, so P10-04 has to handle it outside the rules or extend the contract.
 
 ### P10-02. Range encoding on the registry
 
