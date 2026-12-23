@@ -6,13 +6,17 @@ The rules of one parameter type are an entry of the `parameter_encoding` kind of
 (`AbstractParameterEncodingRule`), the registry (`parameterEncodingRegistry`) and the
 registration decorator (`registerParameterEncoding`).
 
-The rule of `range` is registered (`RangeEncodingRule`). `SearchSpaceEncoder` still encodes
-choices and derived parameters itself, until roadmap tasks P10-03 and P10-04 port them. A
-module that registers a rule must be imported here, one line per module, or the rule is
-silently unregistered (specification 5.12, 10.6). Importing the package defines the
-`parameter_encoding` kind.
+The rules of `range` and `choice` are registered (`RangeEncodingRule`, `ChoiceEncodingRule`).
+A derived parameter has no column, and `SearchSpaceEncoder` still computes it itself until
+roadmap task P10-04. A module that registers a rule must be imported here, one line per
+module, or the rule is silently unregistered (specification 5.12, 10.6). Importing the
+package defines the `parameter_encoding` kind.
 """
 
-from planexs.encoding.parameter_encodings import RangeEncodingRule, parameterEncodingRegistry
+from planexs.encoding.parameter_encodings import (
+    ChoiceEncodingRule,
+    RangeEncodingRule,
+    parameterEncodingRegistry,
+)
 
-__all__ = ["RangeEncodingRule", "parameterEncodingRegistry"]
+__all__ = ["ChoiceEncodingRule", "RangeEncodingRule", "parameterEncodingRegistry"]

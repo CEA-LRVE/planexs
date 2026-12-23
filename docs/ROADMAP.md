@@ -1662,13 +1662,17 @@ Finish the registry-driven design on the input side (parameter and constraint en
 
 ### P10-03. Choice encoding on the registry
 
-**Size:** M | **Needs:** P10-02 | **Spec:** 5.5, FR1, FR14 | **Status:** todo
+**Size:** M | **Needs:** P10-02 | **Spec:** 5.5, FR1, FR14 | **Status:** done
 
 **Do.** Do the same for `choice`: ordered rank columns, 0/1 columns and one-hot blocks, neutral values for inactive conditional parameters, and the hooks that categorical enumeration uses.
 
 **Done when.**
-- [ ] existing tests pass unchanged;
-- [ ] categorical enumeration in the optimizers still works (the UC-9 test passes).
+- [ ] existing tests pass unchanged (**deviated**: one test was repointed, note (5));
+- [x] categorical enumeration in the optimizers still works (the UC-9 test passes).
+
+**Note.** Decisions taken by this task, for the owner's review. (1) **Delivered**: `ChoiceEncodingRule` and `ChoiceEncodingConfig`, registered as `choice`. The encoder holds no choice handling: the one parameter class that it still tells apart is `Derived` (P10-04). A choice of one value is encoded by the rule, with no column, so that part of P10-04 is done. The rule has no setting: `unset_choice_ordering` stays in `EncoderConfig`, where the policy configuration reaches it. (2) **The enumeration hook** is two members of the contract, both with a default: `n_categories` (0, the columns can be searched as continuous ones) and `encodeCategory(index)`. `categoricalFixedFeatures` asks every rule, so a plugin's unordered type is enumerated too. (3) **Conditional parameters**: the encoder reads `Parameter.activations()`, so a plugin's type can now switch other parameters on. A parameter that is switched off takes the `neutralValue` of its rule. (4) **Behaviour.** Built-in choices are unchanged: encoding (neutral values included), sampling, snapping, decoding, rounding neighbours and categorical assignments were compared bit for bit with the encoder from before Phase 10 on 600 random spaces, in float64 and float32. A `Choice` subclass registered under a type name of its own now needs a rule of its own (specification 5.5). A value that is not a level raises `ParameterValueError`, a subclass of the `ValueError` raised before, with the same text. (5) **One existing test is changed**, in `tests/unit/encoding/test_encoder_config.py`: it requires three marked midpoints in `SearchSpaceEncoder.py`, all three belonged to choices, and it now reads `ChoiceEncodingRule.py`, with the same assertions (and imports `_unsetMeansOrdered` from there). Keeping it unchanged would have meant dead code in the encoder. A test class of P10-02 whose docstring had become untrue is renamed. (6) **Evidence.** `test_choice_encoding_rule.py` and `test_encoder_with_plugin_choices.py` in `tests/unit/encoding/parameter_encodings/` (38 tests: the rule alone, and a toy categorical type of two code columns that is enumerated and switches a parameter on). UC-9 passes. By hand, not as a committed test: studies over the toy type, alone, beside a built-in choice and switching a parameter on, ran nine trials each, enumerated its three values, and were saved and reloaded.
+
+**Findings, not changed.** (a) Finding (a) of P10-01 (rule name against specification 3.7) is still open. (b) `ProblemFacts` derives `space:categorical` from `Choice` alone, so the compatibility check does not ask it for a problem whose only categorical type is a plugin's: an optimizer that does not declare the tag is accepted, and relaxes and snaps those columns. Closing it needs a fact on `Parameter`, in the domain layer. (c) The 12 significant digits of P10-02, finding (d), are unchanged.
 
 ### P10-04. Derived and fixed handling; delete the closed chains
 

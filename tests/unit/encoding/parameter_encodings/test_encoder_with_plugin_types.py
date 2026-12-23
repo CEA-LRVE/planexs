@@ -481,9 +481,8 @@ class TestWhereTheEncodingComesFrom:
         ]
 
 
-class TestChoicesTheEncoderStillHandles:
-    """A range now takes its neutral value from its rule. The choices keep the encoder's own,
-    until they are ported (P10-03)."""
+class TestInactiveChoices:
+    """The neutral values of choices, through the encoder."""
 
     def test_inactive_choices_take_equal_weights_or_the_midpoint(self) -> None:
         space = SearchSpace(

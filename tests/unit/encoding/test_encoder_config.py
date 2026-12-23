@@ -30,7 +30,8 @@ from planexs.domain.parameters.Integer import Integer
 from planexs.domain.parameters.Real import Real
 from planexs.domain.SearchSpace import SearchSpace
 from planexs.encoding.EncoderConfig import ChoiceOrderingRule, EncoderConfig
-from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder, _unsetMeansOrdered
+from planexs.encoding.parameter_encodings.ChoiceEncodingRule import _unsetMeansOrdered
+from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ENCODING_PACKAGE = REPO_ROOT / "src" / "planexs" / "encoding"
@@ -503,7 +504,9 @@ class TestNoPolicyLiteralLeftInTheEncoder:
             assert literal in source
 
     def test_the_three_unit_cube_midpoints_carry_the_marker_with_its_reason(self) -> None:
-        source = (ENCODING_PACKAGE / "SearchSpaceEncoder.py").read_text(encoding="utf-8")
+        # The three are those of a choice, so they are in its encoding rule.
+        rule = ENCODING_PACKAGE / "parameter_encodings" / "ChoiceEncodingRule.py"
+        source = rule.read_text(encoding="utf-8")
         # Real comments only, as the checker reads them: the word in a docstring is no marker.
         with_reason, without_reason = self._checker().findMarkerLines(source)
         assert without_reason == set()

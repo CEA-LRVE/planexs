@@ -37,6 +37,11 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
     them. A rule whose one column is a number on an interval overrides `describeLayout` to say
     `"range"`, and `toNatural` with it.
 
+    A rule whose columns cannot be relaxed, such as that of an unordered choice, says how many
+    alternatives it has (`n_categories`) and gives the columns of each (`encodeCategory`).
+    An optimizer then searches the other columns once for each alternative, instead of
+    treating these as continuous and rounding them.
+
     What every rule guarantees, and a plugin's must too:
 
     - The layout does not change once the rule is made, and no method changes the rule or a
@@ -131,6 +136,32 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
         encoder counts such a parameter against `EncoderConfig.max_ordinal_columns` (cheap,
         snake_case).
         """
+
+    @property
+    def n_categories(self) -> int:
+        """The number of alternatives that an optimizer has to try one by one, because the
+        columns cannot be searched as continuous ones. 0, the default, for a parameter whose
+        columns can (cheap, snake_case).
+        """
+        return 0
+
+    def encodeCategory(self, index: int) -> Tensor:
+        """The columns of one alternative of a rule whose `n_categories` is not 0.
+
+        Args:
+            index: The alternative, in `[0, n_categories)`.
+
+        Returns:
+            A tensor of shape `(n_columns,)`, which `snap` leaves as it is.
+
+        Raises:
+            NotImplementedError: unless the rule provides it.
+        """
+        raise NotImplementedError(
+            f"The encoding rule {type(self).__name__} of parameter {self.parameter.name!r} "
+            "does not give the columns of its alternatives: override encodeCategory if "
+            "n_categories is not 0."
+        )
 
     def describeLayout(self, column: int) -> ParameterEncoding:
         """The layout record of the parameter, which the encoder publishes in `encodings`.
