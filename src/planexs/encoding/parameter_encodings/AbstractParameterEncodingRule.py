@@ -11,7 +11,7 @@ from torch import Tensor
 from planexs.core.ComponentConfig import ComponentConfig
 from planexs.domain.parameters.Parameter import Parameter
 from planexs.encoding.EncoderConfig import EncoderConfig
-from planexs.encoding.ParameterEncoding import LevelValue
+from planexs.encoding.ParameterEncoding import LevelValue, ParameterEncoding
 
 ConfigT = TypeVar("ConfigT", bound=ComponentConfig)
 
@@ -30,6 +30,12 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
     abstract methods. `decode` is not overridden: it snaps before it reads, so a relaxed point
     is always read as a legal one. A subclass that prepares data from the parameter does so in
     `__init__`, after calling this one.
+
+    Code that reads the values of a parameter rather than its columns (constraints on natural
+    values, the axes of a grid) looks at the layout record that `describeLayout` returns. A
+    rule that says nothing has a record of kind `"custom"`, and its parameter takes no part in
+    them. A rule whose one column is a number on an interval overrides `describeLayout` to say
+    `"range"`, and `toNatural` with it.
 
     What every rule guarantees, and a plugin's must too:
 
@@ -125,6 +131,46 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
         encoder counts such a parameter against `EncoderConfig.max_ordinal_columns` (cheap,
         snake_case).
         """
+
+    def describeLayout(self, column: int) -> ParameterEncoding:
+        """The layout record of the parameter, which the encoder publishes in `encodings`.
+
+        Args:
+            column: The index of the parameter's first column.
+
+        Returns:
+            A record of kind `"custom"`: the name, the columns and `is_discrete_ordinal`. An
+            override keeps `column`, and `n_columns` of the rule.
+        """
+        return ParameterEncoding(
+            name=self.parameter.name,
+            kind="custom",
+            column=column,
+            n_columns=self.n_columns,
+            ordinal=self.is_discrete_ordinal,
+        )
+
+    def toNatural(self, x: Tensor) -> Tensor:
+        """The natural values at encoded points, not rounded, differentiable in `x`.
+
+        Constraints on natural values read it. Only a rule whose layout record is of kind
+        `"range"` is asked for it, and it has to agree with that record: with `u = x[..., 0]`,
+        the value is `lower + u * (upper - lower)`, or the same on the logarithms of the
+        bounds, exponentiated, when `log_scale` is set.
+
+        Args:
+            x: A tensor of shape `(..., n_columns)`.
+
+        Returns:
+            A tensor of shape `(...)`.
+
+        Raises:
+            NotImplementedError: unless the rule provides it.
+        """
+        raise NotImplementedError(
+            f"The encoding rule {type(self).__name__} of parameter {self.parameter.name!r} "
+            "does not give natural values: override toNatural if its layout is a range."
+        )
 
     @abstractmethod
     def encodeValue(self, value: LevelValue) -> Tensor:

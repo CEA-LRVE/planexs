@@ -22,7 +22,9 @@ class ParameterEncoding:
             optional grid), `"ordered"` for a `Choice` whose values have an
             order (one column holding the rank of the value), `"categorical"`
             for an unordered `Choice` (one 0/1 column for two values, a one-hot
-            block of `len(levels)` columns otherwise).
+            block of `len(levels)` columns otherwise), and `"custom"` for a type
+            whose encoding rule gives no such description (a plugin's, for
+            example): only its columns are known.
         column: Index of this parameter's first encoded column.
         n_columns: Number of encoded columns it occupies.
         lower: For a range, its lower bound (integer-adjusted for an `int`
@@ -34,10 +36,12 @@ class ParameterEncoding:
         is_int: Whether a range's values are Python `int`.
         levels: For a choice, its values in rank order (`"ordered"`) or in the
             order given (`"categorical"`).
+        ordinal: For `"custom"`, whether the columns relax ordered discrete
+            values. Unused otherwise.
     """
 
     name: str
-    kind: Literal["range", "ordered", "categorical"]
+    kind: Literal["range", "ordered", "categorical", "custom"]
     column: int
     n_columns: int
     lower: float = 0.0
@@ -46,11 +50,15 @@ class ParameterEncoding:
     step: float | None = None
     is_int: bool = False
     levels: tuple[LevelValue, ...] = ()
+    ordinal: bool = False
 
     @property
     def is_discrete_ordinal(self) -> bool:
-        """Whether this parameter is ordered and discrete: an ordered choice or
-        a range with a grid. These are optimized as continuous relaxations and
-        then snapped (cheap: two attribute reads, snake_case).
+        """Whether this parameter is ordered and discrete: an ordered choice, a
+        range with a grid, or a custom encoding that says so. These are optimized
+        as continuous relaxations and then snapped (cheap: a few attribute reads,
+        snake_case).
         """
+        if self.kind == "custom":
+            return self.ordinal
         return self.kind == "ordered" or (self.kind == "range" and self.step is not None)

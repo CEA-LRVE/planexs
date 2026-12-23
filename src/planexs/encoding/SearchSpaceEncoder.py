@@ -5,20 +5,27 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Callable, Mapping
-from typing import assert_never
+from typing import Any, assert_never
 
 import torch
 from torch import Tensor
 from torch.quasirandom import SobolEngine
 
+from planexs.core.resolveComponent import resolveComponent
 from planexs.core.RuntimeConfig import RuntimeConfig
 from planexs.domain.constraints.validateExpression import validateExpression
 from planexs.domain.parameters.Choice import Choice
 from planexs.domain.parameters.Derived import Derived
-from planexs.domain.parameters.Range import Range
+from planexs.domain.parameters.Parameter import Parameter
 from planexs.domain.SearchSpace import SearchSpace
 from planexs.encoding.compileExpression import compileExpression
 from planexs.encoding.EncoderConfig import ChoiceOrderingRule, EncoderConfig
+from planexs.encoding.parameter_encodings.AbstractParameterEncodingRule import (
+    AbstractParameterEncodingRule,
+)
+from planexs.encoding.parameter_encodings.parameterEncodingRegistry import (
+    parameterEncodingRegistry,
+)
 from planexs.encoding.ParameterEncoding import LevelValue, ParameterEncoding
 from planexs.encoding.torch_runtime import torchDtype
 from planexs.encoding.UniformDraw import UniformDraw
@@ -30,11 +37,13 @@ class SearchSpaceEncoder:
 
     The surrogate model and the acquisition function both work on this
     encoding, so they never need to know about log scales, integer grids, or
-    categorical values:
+    categorical values.
 
-    - A `Range` is one column, linear or log scaled onto `[0, 1]`. An `int`
-      range or one with a `step_size` is a grid: the encoding is a continuous
-      relaxation that `snapColumns`/`decode` round onto the grid.
+    How a parameter is laid out is the business of its type: the encoder makes the
+    encoding rule registered under the type's name in the `parameter_encoding` kind
+    (specification 5.5) and asks it. A plugin's type is encoded like a built-in one. Two
+    built-in types are still handled here, until they are ported:
+
     - A `Choice` with an order (`is_ordered`, or unset and ordered by the rule
       `EncoderConfig.unset_choice_ordering`, which by default means more than two
       numeric values) is one column holding the rank of its value, relaxed and
@@ -42,7 +51,12 @@ class SearchSpaceEncoder:
     - An unordered `Choice` is a 0/1 column (two values) or a one-hot block.
       These are never relaxed: the acquisition layer enumerates them.
     - A `Choice` with a single value (`Fixed`) and a `Derived` parameter are not
-      searched: they occupy no column, but `decode` still reports them.
+      searched: they occupy no column, but `decode` still reports them. So is a
+      parameter whose rule has no column.
+
+    A `Range` is encoded by `RangeEncodingRule`: one column, linear or log scaled onto
+    `[0, 1]`. An `int` range or one with a `step_size` is a grid: the encoding is a
+    continuous relaxation that `snapColumns`/`decode` round onto the grid.
 
     Conditional parameters (`Choice.dependent_parameters`) are encoded as
     ordinary columns (the model sees the flattened space), and a trial that
@@ -75,8 +89,9 @@ class SearchSpaceEncoder:
         ValueError: if the space has no searched parameter, an integer range
             with no integer inside its bounds, or a `Derived` parameter of
             type `"str"` (the custom layer can only compute numeric ones).
-        TypeError: if a parameter is of an unknown kind.
-        ConfigError: if torch has no floating-point type of the name the runtime gives.
+        TypeError: if a parameter's type has no registered encoding rule.
+        ConfigError: if torch has no floating-point type of the name the runtime gives,
+            or an encoding rule has a setting without a default.
     """
 
     def __init__(
@@ -93,6 +108,8 @@ class SearchSpaceEncoder:
         self._config = EncoderConfig() if config is None else config
         self._search_space = search_space
         self._encodings: list[ParameterEncoding] = []
+        #: The rules of the searched parameters that have a registered one, by name.
+        self._rules: dict[str, AbstractParameterEncodingRule[Any]] = {}
         self._fixed_values: dict[str, LevelValue] = {}
         self._derived: list[tuple[Derived, frozenset[str], Callable[..., Tensor]]] = []
         self._choices_with_dependents: list[Choice] = []
@@ -101,8 +118,15 @@ class SearchSpaceEncoder:
         all_names = search_space.parameter_names
         column = 0
         for parameter in search_space.parameters:
-            if isinstance(parameter, Range):
-                encoding = _encodeRange(parameter, column)
+            type_name = parameter.toDict().get("type")
+            if type_name in parameterEncodingRegistry():
+                rule = self._makeRule(str(type_name), parameter)
+                if rule.n_columns == 0:
+                    empty = torch.zeros(0, dtype=self._dtype)
+                    self._fixed_values[parameter.name] = rule.decode(empty)
+                    continue
+                encoding = rule.describeLayout(column)
+                self._rules[parameter.name] = rule
             elif isinstance(parameter, Choice):
                 if parameter.dependent_parameters:
                     self._choices_with_dependents.append(parameter)
@@ -126,7 +150,10 @@ class SearchSpaceEncoder:
             else:
                 raise TypeError(
                     f"No encoding is defined for parameter kind {type(parameter).__name__!r} "
-                    f"(parameter {parameter.name!r})."
+                    f"(parameter {parameter.name!r}): no rule is registered as {type_name!r} "
+                    "in the 'parameter_encoding' kind. The module "
+                    f"{type(parameter).__module__!r}, which defines the parameter type, or "
+                    "its plugin has to register one with registerParameterEncoding."
                 )
             self._encodings.append(encoding)
             column += encoding.n_columns
@@ -139,6 +166,27 @@ class SearchSpaceEncoder:
             )
         self._by_name = {encoding.name: encoding for encoding in self._encodings}
         self._range_encodings = [e for e in self._encodings if e.kind == "range"]
+
+    def _makeRule(
+        self, type_name: str, parameter: Parameter
+    ) -> AbstractParameterEncodingRule[Any]:
+        """Makes the encoding rule registered for a parameter type.
+
+        The rule's configuration is its schema's defaults: nothing sets the settings of a
+        rule yet.
+
+        Args:
+            type_name: The type name of the parameter, under which the rule is registered.
+            parameter: The parameter to encode.
+
+        Returns:
+            The rule.
+        """
+        resolved = resolveComponent(parameterEncodingRegistry(), {"type": type_name})
+        rule: AbstractParameterEncodingRule[Any] = resolved.entry.builder(
+            resolved.config, parameter, self._config, self._dtype
+        )
+        return rule
 
     @property
     def dtype(self) -> torch.dtype:
@@ -176,8 +224,9 @@ class SearchSpaceEncoder:
 
     @property
     def range_names(self) -> list[str]:
-        """Names of the `Range` parameters, in the column order
-        `rawRangeValues` uses (cheap, snake_case).
+        """Names of the parameters whose layout is a range (the `Range`s, and any
+        type whose rule says so), in the column order `rawRangeValues` uses (cheap,
+        snake_case).
         """
         return [encoding.name for encoding in self._range_encodings]
 
@@ -214,15 +263,21 @@ class SearchSpaceEncoder:
         """
         row = torch.zeros(self._n_columns, dtype=self._dtype)
         for encoding in self._encodings:
+            rule = self._rules.get(encoding.name)
             if encoding.name not in parameters:
                 if encoding.name not in self._dependent_names:
                     raise ValueError(
                         f"Parameterization {dict(parameters)!r} is missing the parameter "
                         f"{encoding.name!r}."
                     )
-                _writeCenter(row, encoding)
-                continue
-            _writeValue(row, encoding, parameters[encoding.name])
+                if rule is None:
+                    _writeCenter(row, encoding)
+                else:
+                    row[_columnsOf(encoding)] = rule.neutralValue()
+            elif rule is None:
+                _writeValue(row, encoding, parameters[encoding.name])
+            else:
+                row[_columnsOf(encoding)] = rule.encodeValue(parameters[encoding.name])
         return row
 
     def decode(self, x: Tensor) -> dict[str, LevelValue]:
@@ -240,9 +295,8 @@ class SearchSpaceEncoder:
             Parameter name to value, in the search space's declaration order.
         """
         snapped = self.snapColumns(x.detach().to(self._dtype))
-        tolerance = self._config.grid_tolerance
         chosen: dict[str, LevelValue] = {
-            encoding.name: _readValue(snapped, encoding, tolerance)
+            encoding.name: self._readParameter(snapped, encoding)
             for encoding in self._encodings
         }
         chosen.update(self._fixed_values)
@@ -273,11 +327,10 @@ class SearchSpaceEncoder:
         out = x.clone().clamp(0.0, 1.0)
         for encoding in self._encodings:
             column = encoding.column
-            if encoding.kind == "range":
-                if encoding.step is not None:
-                    raw = _unitToRaw(encoding, out[..., column])
-                    snapped = _snapRaw(encoding, raw, self._config.grid_tolerance)
-                    out[..., column] = _rawToUnit(encoding, snapped)
+            rule = self._rules.get(encoding.name)
+            if rule is not None:
+                columns = _columnsOf(encoding)
+                out[..., columns] = rule.snap(out[..., columns])
             elif encoding.kind == "ordered":
                 n_levels = len(encoding.levels)
                 rank = torch.round(out[..., column] * (n_levels - 1))
@@ -341,6 +394,10 @@ class SearchSpaceEncoder:
         uniform = raw.to(self._dtype)
         points = torch.zeros(n, self._n_columns, dtype=self._dtype)
         for latent, encoding in enumerate(self._encodings):
+            rule = self._rules.get(encoding.name)
+            if rule is not None:
+                points[:, _columnsOf(encoding)] = rule.sample(uniform[:, latent])
+                continue
             if encoding.kind != "categorical":
                 points[:, encoding.column] = uniform[:, latent]
                 continue
@@ -355,8 +412,8 @@ class SearchSpaceEncoder:
         return self.snapColumns(points) if snap else points
 
     def rawRangeValues(self, x: Tensor) -> Tensor:
-        """The natural (un-normalized) values of the `Range` parameters at
-        encoded points, without rounding, and differentiable in `x`.
+        """The natural (un-normalized) values of the parameters of `range_names`
+        at encoded points, without rounding, and differentiable in `x`.
 
         Args:
             x: A tensor of shape `(..., d)`.
@@ -368,7 +425,7 @@ class SearchSpaceEncoder:
             return x.new_zeros(*x.shape[:-1], 0)
         return torch.stack(
             [
-                _unitToRaw(encoding, x[..., encoding.column])
+                self._rules[encoding.name].toNatural(x[..., _columnsOf(encoding)])
                 for encoding in self._range_encodings
             ],
             dim=-1,
@@ -396,13 +453,12 @@ class SearchSpaceEncoder:
         ordinal = [e for e in self._encodings if e.is_discrete_ordinal]
         if not ordinal or len(ordinal) > limit:
             return base.unsqueeze(0)
-        tolerance = self._config.grid_tolerance
-        options = [_floorAndCeil(e, x[e.column], tolerance) for e in ordinal]
+        options = [self._neighborsOfParameter(x, e) for e in ordinal]
         combinations = list(itertools.product(*options))
         rows = base.repeat(len(combinations), 1)
         for row_index, combination in enumerate(combinations):
-            for encoding, unit_value in zip(ordinal, combination, strict=True):
-                rows[row_index, encoding.column] = unit_value
+            for encoding, values in zip(ordinal, combination, strict=True):
+                rows[row_index, _columnsOf(encoding)] = values
         return rows
 
     def categoricalFixedFeatures(
@@ -455,6 +511,36 @@ class SearchSpaceEncoder:
                         fixed[block.column + offset] = 1.0 if offset == index else 0.0
             result.append(fixed)
         return result
+
+    def _readParameter(self, snapped: Tensor, encoding: ParameterEncoding) -> LevelValue:
+        """Reads one parameter's value out of a snapped encoded point.
+
+        Args:
+            snapped: A point already rounded by `snapColumns`.
+            encoding: The parameter's encoding.
+
+        Returns:
+            The value of the parameter.
+        """
+        rule = self._rules.get(encoding.name)
+        if rule is None:
+            return _readValue(snapped, encoding)
+        return rule.readValue(snapped[_columnsOf(encoding)])
+
+    def _neighborsOfParameter(self, x: Tensor, encoding: ParameterEncoding) -> Tensor:
+        """The ways of rounding one discrete ordinal parameter of a relaxed point.
+
+        Args:
+            x: A tensor of shape `(d,)`.
+            encoding: The parameter's encoding.
+
+        Returns:
+            A tensor of shape `(m, n_columns)` of that parameter's columns.
+        """
+        rule = self._rules.get(encoding.name)
+        if rule is None:
+            return x.new_tensor(_floorAndCeil(encoding, x[encoding.column])).unsqueeze(-1)
+        return rule.roundingNeighbors(x[_columnsOf(encoding)])
 
     def _activeNames(self, chosen: Mapping[str, LevelValue]) -> set[str]:
         """Names of the parameters that are active given `chosen` values: those
@@ -531,40 +617,9 @@ def _isNumeric(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _encodeRange(parameter: Range, column: int) -> ParameterEncoding:
-    """Describes how a `Range` is laid out: one column, linear or log scaled, maybe on a grid.
-
-    Args:
-        parameter: The range to encode.
-        column: The index of the column it will occupy.
-
-    Returns:
-        Its encoding. An `int` range is snapped to the integers inside its bounds.
-
-    Raises:
-        ValueError: if an integer range does not contain two distinct integers.
-    """
-    lower, upper = parameter.bounds
-    is_int = parameter.parameter_type == "int"
-    step = parameter.step_size if parameter.step_size else (1.0 if is_int else None)
-    if is_int:
-        lower, upper = float(math.ceil(lower)), float(math.floor(upper))
-        if lower >= upper:
-            raise ValueError(
-                f"Integer range {parameter.name!r} with bounds {parameter.bounds!r} does "
-                "not contain two distinct integers."
-            )
-    return ParameterEncoding(
-        name=parameter.name,
-        kind="range",
-        column=column,
-        n_columns=1,
-        lower=float(lower),
-        upper=float(upper),
-        log_scale=parameter.scaling == "log",
-        step=step,
-        is_int=is_int,
-    )
+def _columnsOf(encoding: ParameterEncoding) -> slice:
+    """The columns that a parameter occupies in an encoded point."""
+    return slice(encoding.column, encoding.column + encoding.n_columns)
 
 
 def _encodeChoice(
@@ -623,115 +678,27 @@ def _unsetMeansOrdered(rule: ChoiceOrderingRule, numeric: bool, n_values: int) -
     assert_never(rule)
 
 
-def _rawToUnit(encoding: ParameterEncoding, raw: Tensor) -> Tensor:
-    """Maps natural values of a range onto `[0, 1]`, on a log scale if the range uses one.
+def _floorAndCeil(encoding: ParameterEncoding, unit: Tensor) -> tuple[float, ...]:
+    """The two nearest legal unit values of an ordered choice around a relaxed value: rounded
+    down and rounded up.
 
     Args:
-        encoding: The range's encoding.
-        raw: Natural values.
-
-    Returns:
-        Values in `[0, 1]`.
-    """
-    if encoding.log_scale:
-        low, high = math.log(encoding.lower), math.log(encoding.upper)
-        return ((torch.log(raw) - low) / (high - low)).clamp(0.0, 1.0)
-    return ((raw - encoding.lower) / (encoding.upper - encoding.lower)).clamp(0.0, 1.0)
-
-
-def _unitToRaw(encoding: ParameterEncoding, unit: Tensor) -> Tensor:
-    """Maps values in `[0, 1]` back to natural values, differentiably and without rounding.
-
-    Args:
-        encoding: The range's encoding.
-        unit: Values in `[0, 1]`.
-
-    Returns:
-        Natural values.
-    """
-    if encoding.log_scale:
-        low, high = math.log(encoding.lower), math.log(encoding.upper)
-        return torch.exp(low + unit * (high - low))
-    return encoding.lower + unit * (encoding.upper - encoding.lower)
-
-
-def _lastGridIndex(encoding: ParameterEncoding, tolerance: float) -> int:
-    """The index of the last grid point of a range that has a grid.
-
-    Args:
-        encoding: The encoding of a range with a step.
-        tolerance: The `grid_tolerance` of the encoder, in grid steps: how far under a whole
-            number the number of steps between the bounds may fall and still count it.
-
-    Returns:
-        The largest `k` such that `lower + k * step` is inside the bounds.
-    """
-    assert encoding.step is not None
-    return math.floor((encoding.upper - encoding.lower) / encoding.step + tolerance)
-
-
-def _snapRaw(encoding: ParameterEncoding, raw: Tensor, tolerance: float) -> Tensor:
-    """Rounds natural values of a range onto its grid, or clips them if it has no grid.
-
-    Args:
-        encoding: The range's encoding.
-        raw: Natural values.
-        tolerance: The `grid_tolerance` of the encoder (see `_lastGridIndex`).
-
-    Returns:
-        Values on the grid and inside the bounds.
-    """
-    if encoding.step is None:
-        return raw.clamp(encoding.lower, encoding.upper)
-    max_index = _lastGridIndex(encoding, tolerance)
-    index = torch.round((raw - encoding.lower) / encoding.step).clamp(0, max_index)
-    return encoding.lower + index * encoding.step
-
-
-def _floorAndCeil(
-    encoding: ParameterEncoding, unit: Tensor, tolerance: float
-) -> tuple[float, ...]:
-    """The two nearest legal unit values around a relaxed value: rounded down and rounded up.
-
-    Args:
-        encoding: An ordered choice or a range with a grid.
+        encoding: An ordered choice.
         unit: The relaxed value in `[0, 1]`.
-        tolerance: The `grid_tolerance` of the encoder (see `_lastGridIndex`); not used for
-            an ordered choice.
 
     Returns:
         One or two unit values (one when the relaxed value is already on a level).
     """
-    if encoding.kind == "ordered":
-        position = float(unit.clamp(0.0, 1.0)) * (len(encoding.levels) - 1)
-        low, high = math.floor(position), math.ceil(position)
-        denominator = len(encoding.levels) - 1
-        return tuple(sorted({low / denominator, high / denominator}))
-    assert encoding.step is not None
-    max_index = _lastGridIndex(encoding, tolerance)
-    raw = float(_unitToRaw(encoding, unit.clamp(0.0, 1.0)))
-    position = (raw - encoding.lower) / encoding.step
-    indices = {
-        min(max(math.floor(position), 0), max_index),
-        min(max(math.ceil(position), 0), max_index),
-    }
-    return tuple(
-        sorted(
-            float(
-                _rawToUnit(
-                    encoding,
-                    torch.tensor(encoding.lower + i * encoding.step, dtype=unit.dtype),
-                )
-            )
-            for i in indices
-        )
-    )
+    denominator = len(encoding.levels) - 1
+    position = float(unit.clamp(0.0, 1.0)) * denominator
+    low, high = math.floor(position), math.ceil(position)
+    return tuple(sorted({low / denominator, high / denominator}))
 
 
 def _writeCenter(row: Tensor, encoding: ParameterEncoding) -> None:
     """Writes the "unknown" value of an inactive conditional parameter into `row`.
 
-    A rank or numeric column gets its midpoint, a one-hot block gets equal weights.
+    A rank or 0/1 column of a choice gets its midpoint, a one-hot block gets equal weights.
 
     Args:
         row: The encoded row to fill in place.
@@ -754,10 +721,6 @@ def _writeValue(row: Tensor, encoding: ParameterEncoding, value: LevelValue) -> 
     Raises:
         ValueError: if a choice value is not among the parameter's levels.
     """
-    if encoding.kind == "range":
-        raw = torch.tensor(float(value), dtype=row.dtype)
-        row[encoding.column] = _rawToUnit(encoding, raw)
-        return
     try:
         index = encoding.levels.index(value)
     except ValueError:
@@ -773,25 +736,17 @@ def _writeValue(row: Tensor, encoding: ParameterEncoding, value: LevelValue) -> 
         row[encoding.column + index] = 1.0
 
 
-def _readValue(snapped: Tensor, encoding: ParameterEncoding, tolerance: float) -> LevelValue:
-    """Reads one parameter's value out of a snapped encoded point.
+def _readValue(snapped: Tensor, encoding: ParameterEncoding) -> LevelValue:
+    """Reads one choice's value out of a snapped encoded point.
 
     Args:
         snapped: A point already rounded by `snapColumns`.
-        encoding: The parameter's encoding.
-        tolerance: The `grid_tolerance` of the encoder (see `_lastGridIndex`).
+        encoding: The choice's encoding.
 
     Returns:
-        The value, as a Python `int`, `float`, `bool` or `str`.
+        The value, one of the choice's levels.
     """
     column = encoding.column
-    if encoding.kind == "range":
-        raw = float(_snapRaw(encoding, _unitToRaw(encoding, snapped[column]), tolerance))
-        if encoding.is_int:
-            return round(raw)
-        if encoding.step is not None:
-            raw = float(f"{raw:.12g}")
-        return min(max(raw, encoding.lower), encoding.upper)
     if encoding.kind == "ordered":
         return encoding.levels[round(float(snapped[column]) * (len(encoding.levels) - 1))]
     if encoding.n_columns == 1:

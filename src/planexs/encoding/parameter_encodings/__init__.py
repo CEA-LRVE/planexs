@@ -6,12 +6,13 @@ The rules of one parameter type are an entry of the `parameter_encoding` kind of
 (`AbstractParameterEncodingRule`), the registry (`parameterEncodingRegistry`) and the
 registration decorator (`registerParameterEncoding`).
 
-No rule is registered yet: `SearchSpaceEncoder` still encodes the built-in types itself, until
-roadmap tasks P10-02 to P10-04 port them. A module that registers a rule must be imported
-here, one line per module, or the rule is silently unregistered (specification 5.12, 10.6).
-Importing the package defines the `parameter_encoding` kind.
+The rule of `range` is registered (`RangeEncodingRule`). `SearchSpaceEncoder` still encodes
+choices and derived parameters itself, until roadmap tasks P10-03 and P10-04 port them. A
+module that registers a rule must be imported here, one line per module, or the rule is
+silently unregistered (specification 5.12, 10.6). Importing the package defines the
+`parameter_encoding` kind.
 """
 
-from planexs.encoding.parameter_encodings import parameterEncodingRegistry
+from planexs.encoding.parameter_encodings import RangeEncodingRule, parameterEncodingRegistry
 
-__all__ = ["parameterEncodingRegistry"]
+__all__ = ["RangeEncodingRule", "parameterEncodingRegistry"]

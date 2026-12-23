@@ -1648,13 +1648,17 @@ Finish the registry-driven design on the input side (parameter and constraint en
 
 ### P10-02. Range encoding on the registry
 
-**Size:** M | **Needs:** P10-01 | **Spec:** 5.5, FR1 | **Status:** todo
+**Size:** M | **Needs:** P10-01 | **Spec:** 5.5, FR1 | **Status:** done
 
 **Do.** Port the range handling of `SearchSpaceEncoder` and its module-level helpers (`_encodeRange`, `_rawToUnit`, `_unitToRaw`, `_snapRaw`, `_floorAndCeil`) into a registered `range` encoding rule. The encoder calls the registry for ranges.
 
 **Done when.**
-- [ ] every existing encoder test passes unchanged;
-- [ ] a toy parameter type registered in a test with a range-like rule works in the encoder.
+- [x] every existing encoder test passes unchanged;
+- [x] a toy parameter type registered in a test with a range-like rule works in the encoder.
+
+**Note.** Decisions taken by this task, for the owner's review. (1) **Delivered**: `RangeEncodingRule` and `RangeEncodingConfig`, registered as `range`. The encoder builds the rule registered under each parameter's type name (the `type` of `toDict`) and holds no range handling; it still encodes choices and derived parameters itself (P10-03, P10-04). The rule has no setting: the grid tolerance stays `EncoderConfig.grid_tolerance`, so finding (b) of P10-01 does not arise for it. (2) **Two methods are added to the contract**, both with a default. `describeLayout(column)` gives the `ParameterEncoding` that the encoder publishes, and `toNatural(x)` gives natural values. The default layout has the new kind `custom`. A rule that says `range` takes part in constraints on natural values and in grid axes, and must then give a `toNatural` that agrees with its record (linear or logarithmic between the bounds). (3) **Behaviour.** Built-in ranges are unchanged: sampling, snapping, decoding, encoding, rounding neighbours and natural values were compared bit for bit with the previous encoder on 600 random spaces, in float64 and float32. A `Range` subclass registered under a type name of its own now needs a rule of its own (specification 5.5). A range given `None` as a value raises `ParameterValueError`, where it raised `TypeError`. The error for a type without a rule names the type and the module that defines it; the distribution of a plugin is not known in this layer. (4) **Outside `encoding/`**: `searchedDimension` counts a plugin type, as it mirrors the encoder's rule, and `gridAxisLevels` answers an axis over a `custom` parameter without `values` with a `ConfigError`. (5) **Evidence.** `test_range_encoding_rule.py` and `test_encoder_with_plugin_types.py` in `tests/unit/encoding/parameter_encodings/` (46 tests: an even-integer toy type with a range-like rule, and the angle and constant fakes of P10-01 for two columns and none). No existing test file is changed. By hand, not as a committed test: a study over each toy type ran nine trials, saved and reloaded.
+
+**Findings, not changed.** (a) Finding (a) of P10-01 (rule name against specification 3.7) is still open; this task changes no result, so it did not need the answer. (b) Categorical enumeration only sees kind `categorical`, so the optimizers relax the columns of a `custom` parameter and then snap them: a plugin's unordered type needs the hook of P10-03. (c) The encoder reads `Choice.dependent_parameters` and not `Parameter.activations()`, so a plugin's type can be switched on by a choice but cannot switch parameters on (P10-03 or P10-04). (d) A stepped value is still rounded to 12 significant digits when it is read, a number written in the code (specification 3.4), carried over unchanged.
 
 ### P10-03. Choice encoding on the registry
 

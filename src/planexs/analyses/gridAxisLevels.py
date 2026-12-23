@@ -59,8 +59,9 @@ def gridAxisLevels(
 
     Raises:
         ConfigError: if the parameter is not searched (it has a single value, so it has nothing
-            to vary), `n_points` is given for a choice, or a range is asked for more than
-            `max_points` values.
+            to vary), its encoding does not say which values it takes and the axis gives none,
+            `n_points` is given for a choice, or a range is asked for more than `max_points`
+            values.
     """
     encoding = encoder.getEncoding(axis.parameter)
     if encoding is None:
@@ -73,6 +74,14 @@ def gridAxisLevels(
         )
     if axis.values is not None:
         return tuple(axis.values)
+    if encoding.kind == "custom":
+        raise ConfigError(
+            f"The axis of {axis.parameter!r} gives no 'values', and the encoding rule of its "
+            "parameter type does not say which values the parameter takes.",
+            component=component,
+            field_path=f"{field_path}.values",
+            suggestion="give 'values' on the axis",
+        )
     if encoding.kind != "range":
         if axis.n_points is not None:
             raise ConfigError(
