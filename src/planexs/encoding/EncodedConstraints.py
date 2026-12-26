@@ -3,28 +3,36 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import torch
 from torch import Tensor
 
-from planexs.domain.constraints.LinearConstraint import LinearConstraint
-from planexs.domain.constraints.NonlinearConstraint import NonlinearConstraint
+from planexs.core.resolveComponent import resolveComponent
+from planexs.domain.constraints.Constraint import Constraint
 from planexs.domain.SearchSpace import SearchSpace
+from planexs.encoding.constraint_encodings.AbstractConstraintEncodingRule import (
+    AbstractConstraintEncodingRule,
+    LinearRow,
+)
+from planexs.encoding.constraint_encodings.constraintEncodingRegistry import (
+    constraintEncodingRegistry,
+)
 from planexs.encoding.FeasibleSamplingConfig import FeasibleSamplingConfig
 from planexs.encoding.SearchSpaceEncoder import SearchSpaceEncoder
-from planexs.encoding.toBotorchNonlinearConstraints import toBotorchNonlinearConstraints
 
 
 class EncodedConstraints:
-    """The `LinearConstraint`s and `NonlinearConstraint`s of a `SearchSpace`,
-    rewritten to act on `SearchSpaceEncoder`'s unit-cube columns, in the exact
-    formats `optimize_acqf` takes, plus a feasibility check on encoded points.
+    """The constraints of a `SearchSpace`, rewritten to act on `SearchSpaceEncoder`'s
+    unit-cube columns, in the exact formats `optimize_acqf` takes, plus a feasibility check on
+    encoded points.
 
-    A linear constraint `sum(c_i * value_i) <cmp> b` on natural values becomes
-    one on the unit columns `u_i` (with `value_i = lower_i + u_i * span_i`):
-    `sum(c_i * span_i * u_i) <cmp> b - sum(c_i * lower_i)`. That substitution is
-    only linear for a linearly scaled `Range`, so a linear constraint on a
-    log-scaled or non-`Range` parameter is rejected.
+    What a constraint becomes is not decided here: each constraint type has an encoding rule,
+    registered under its type name in the `constraint_encoding` kind (specification 5.5, see
+    `AbstractConstraintEncodingRule`). This class makes the rule of every constraint of the
+    space, in the order in which they are declared, and gathers what the rules say: their
+    linear rows, their callables and their violations. A type that a plugin registers is
+    encoded like a built-in one.
 
     The coefficient tensors take the dtype of the encoder (`SearchSpaceEncoder.dtype`, which
     the runtime settings decide), so that they match the columns they multiply: BoTorch's
@@ -48,10 +56,9 @@ class EncodedConstraints:
             tolerance. `None` means `FeasibleSamplingConfig()`, the defaults of the schema.
 
     Raises:
-        ValueError: if a linear constraint references a parameter that is not a
-            linearly scaled `Range`, or a nonlinear one references a name that
-            is not a `Range` or numeric `Fixed` parameter.
-        TypeError: if a constraint is of an unknown kind.
+        TypeError: if no encoding rule is registered under the type name of a constraint.
+        ValueError: if the rule of a constraint cannot encode it on these columns: a linear
+            constraint on a parameter that is not a linearly scaled range, for example.
     """
 
     def __init__(
@@ -65,34 +72,18 @@ class EncodedConstraints:
         Arguments and errors are described in the class docstring.
         """
         self._config = FeasibleSamplingConfig() if config is None else config
-        inequality: list[tuple[Tensor, Tensor, float]] = []
-        equality: list[tuple[Tensor, Tensor, float]] = []
-        nonlinear_constraints: list[NonlinearConstraint] = []
-        self._scales_linear: list[tuple[Tensor, Tensor, float, bool, float]] = []
-
-        for constraint in search_space.constraints:
-            if isinstance(constraint, LinearConstraint):
-                indices, coefficients, rhs = _encodeLinear(constraint, encoder)
-                if constraint.comparator == "=":
-                    equality.append((indices, coefficients, rhs))
-                elif constraint.comparator == ">=":
-                    inequality.append((indices, coefficients, rhs))
-                else:
-                    inequality.append((indices, -coefficients, -rhs))
-            elif isinstance(constraint, NonlinearConstraint):
-                nonlinear_constraints.append(constraint)
-            else:
-                kind = type(constraint).__name__
-                raise TypeError(f"No encoding is defined for constraint kind {kind!r}.")
-
-        self.inequality: list[tuple[Tensor, Tensor, float]] | None = inequality or None
-        self.equality: list[tuple[Tensor, Tensor, float]] | None = equality or None
-        self._nonlinear_scales = [max(1.0, abs(c.bound)) for c in nonlinear_constraints]
-        compiled = toBotorchNonlinearConstraints(
-            nonlinear_constraints, encoder.range_names, encoder.numeric_fixed_values
-        )
+        self._rules = [
+            _makeRule(constraint, encoder) for constraint in search_space.constraints
+        ]
+        self.inequality: list[LinearRow] | None = [
+            row for rule in self._rules for row in rule.inequality_rows
+        ] or None
+        self.equality: list[LinearRow] | None = [
+            row for rule in self._rules for row in rule.equality_rows
+        ] or None
+        # `True` marks each callable as intra-point, the convention of BoTorch.
         self.nonlinear: list[tuple[Callable[[Tensor], Tensor], bool]] | None = [
-            (_onEncoded(function, encoder), True) for function, _ in compiled
+            (function, True) for rule in self._rules for function in rule.nonlinear_functions
         ] or None
 
     @property
@@ -104,8 +95,10 @@ class EncodedConstraints:
 
     @property
     def has_constraints(self) -> bool:
-        """Whether any constraint exists (cheap, snake_case)."""
-        return any(c is not None for c in (self.inequality, self.equality, self.nonlinear))
+        """Whether any constraint exists (cheap, snake_case). A constraint that its rule
+        states by rejection alone counts, although it has no row and no callable.
+        """
+        return bool(self._rules)
 
     def violation(self, x: Tensor) -> Tensor:
         """How far each encoded point is from satisfying every constraint.
@@ -115,25 +108,14 @@ class EncodedConstraints:
 
         Returns:
             A tensor of shape `(...)`: `0` where all constraints hold, else the
-            largest violation, relative to each constraint's own scale (so a
-            single tolerance suits all of them). A point where a nonlinear
-            expression is undefined (NaN) counts as infinitely violating.
+            largest violation, each measured by its own rule (relative to the constraint's
+            scale for the built-in ones, so a single tolerance suits all of them). A point
+            where a nonlinear expression is undefined (NaN) counts as infinitely violating.
         """
         worst = torch.zeros(x.shape[:-1], dtype=x.dtype, device=x.device)
-        for indices, coefficients, rhs in self.inequality or []:
-            value = (x[..., indices] * coefficients).sum(dim=-1)
-            scale = max(1.0, abs(rhs), float(coefficients.abs().sum()))
-            worst = torch.maximum(worst, (rhs - value) / scale)
-        for indices, coefficients, rhs in self.equality or []:
-            value = (x[..., indices] * coefficients).sum(dim=-1)
-            scale = max(1.0, abs(rhs), float(coefficients.abs().sum()))
-            worst = torch.maximum(worst, (value - rhs).abs() / scale)
-        for (function, _), scale in zip(
-            self.nonlinear or [], self._nonlinear_scales, strict=True
-        ):
-            margin = torch.nan_to_num(-function(x), nan=float("inf")) / scale
-            worst = torch.maximum(worst, margin)
-        return worst.clamp_min(0.0)
+        for rule in self._rules:
+            worst = torch.maximum(worst, rule.violation(x))
+        return worst
 
     def isFeasible(self, x: Tensor, tolerance: float | None = None) -> Tensor:
         """Whether each encoded point satisfies every constraint, up to
@@ -152,68 +134,31 @@ class EncodedConstraints:
         return self.violation(x) <= limit
 
 
-def _encodeLinear(
-    constraint: LinearConstraint, encoder: SearchSpaceEncoder
-) -> tuple[Tensor, Tensor, float]:
-    """Rewrites one `LinearConstraint` from natural values onto the unit-cube columns.
-
-    With `value_i = lower_i + u_i * span_i`, the sum over `coefficient_i * value_i`
-    becomes a sum over `coefficient_i * span_i * u_i`, and the bound moves by
-    `sum(coefficient_i * lower_i)`.
+def _makeRule(
+    constraint: Constraint, encoder: SearchSpaceEncoder
+) -> AbstractConstraintEncodingRule[Any]:
+    """Makes the encoding rule that is registered under a constraint's type name.
 
     Args:
-        constraint: The constraint to rewrite.
+        constraint: The constraint to encode.
         encoder: The encoder defining the columns.
 
     Returns:
-        `(indices, coefficients, rhs)` in BoTorch's constraint format. The indices are of
-        `torch.long`, whatever the precision; the coefficients have the dtype of `encoder`.
+        The rule.
 
     Raises:
-        ValueError: if it references a parameter that is not a linearly scaled `Range`.
+        TypeError: if no rule is registered under the constraint's type name.
     """
-    indices: list[int] = []
-    coefficients: list[float] = []
-    rhs = constraint.bound
-    for name, coefficient in constraint.coefficients.items():
-        encoding = encoder.getEncoding(name)
-        if encoding is None or encoding.kind != "range":
-            raise ValueError(
-                f"LinearConstraint references {name!r}, which is not a searched Range "
-                "parameter: linear constraints can only involve Range parameters."
-            )
-        if encoding.log_scale:
-            raise ValueError(
-                f"LinearConstraint references the log-scaled parameter {name!r}: a linear "
-                "constraint on a log-scaled parameter is not linear in the model's encoding, "
-                "which the custom acquisition layer cannot enforce yet."
-            )
-        span = encoding.upper - encoding.lower
-        indices.append(encoding.column)
-        coefficients.append(coefficient * span)
-        rhs -= coefficient * encoding.lower
-    return (
-        torch.tensor(indices, dtype=torch.long),
-        torch.tensor(coefficients, dtype=encoder.dtype),
-        rhs,
+    type_name = constraint.toDict().get("type")
+    if type_name not in constraintEncodingRegistry():
+        raise TypeError(
+            f"No encoding is defined for constraint kind {type(constraint).__name__!r}: no "
+            f"rule is registered as {type_name!r} in the 'constraint_encoding' kind. The "
+            f"module {type(constraint).__module__!r}, which defines the constraint type, or "
+            "its plugin has to register one with registerConstraintEncoding."
+        )
+    resolved = resolveComponent(constraintEncodingRegistry(), {"type": type_name})
+    rule: AbstractConstraintEncodingRule[Any] = resolved.entry.builder(
+        resolved.config, constraint, encoder
     )
-
-
-def _onEncoded(
-    function: Callable[[Tensor], Tensor], encoder: SearchSpaceEncoder
-) -> Callable[[Tensor], Tensor]:
-    """Adapts a function of natural `Range` values into a function of encoded points.
-
-    Args:
-        function: A function taking a tensor of natural values, one column per `Range`.
-        encoder: The encoder that maps encoded points to those natural values.
-
-    Returns:
-        A function taking encoded points.
-    """
-
-    def onEncoded(x: Tensor) -> Tensor:
-        """Evaluates `function` at the natural values of the encoded points `x`."""
-        return function(encoder.rawRangeValues(x))
-
-    return onEncoded
+    return rule

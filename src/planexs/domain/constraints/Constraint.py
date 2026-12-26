@@ -35,6 +35,10 @@ class Constraint(BaseModel, ABC):
       (specification 6): which parameters the constraint is about, and how far a
       parameterization is from satisfying it. A problem checks a parameterization through
       them, without knowing any type by name.
+
+    What the optimizers and the samplers enforce is the encoded form of the constraint, which
+    is registered apart, under the same type name, in the `constraint_encoding` kind of the
+    encoding layer (`registerConstraintEncoding`).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

@@ -43,14 +43,14 @@ HALF = "toy_half_v1"
 ENCODING_PACKAGE = Path(__file__).resolve().parents[4] / "src" / "planexs" / "encoding"
 
 #: The files of `encoding/` that may name a parameter class, as paths inside it: the rules,
-#: each of which encodes its own type, and the two files of the constraints, whose messages say
-#: which parameters a constraint accepts (they are ported by roadmap task P10-05).
+#: each of which encodes its own type, and the two files of the constraints whose messages say
+#: which parameters a constraint accepts.
 MAY_NAME_A_PARAMETER_CLASS = frozenset(
     {
         "parameter_encodings/ChoiceEncodingRule.py",
         "parameter_encodings/DerivedEncodingRule.py",
         "parameter_encodings/RangeEncodingRule.py",
-        "EncodedConstraints.py",
+        "constraint_encodings/LinearConstraintEncodingRule.py",
         "toBotorchNonlinearConstraints.py",
     }
 )

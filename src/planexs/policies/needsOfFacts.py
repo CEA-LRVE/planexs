@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from planexs.domain.Outcome import Outcome
 from planexs.domain.ProblemFacts import ProblemFacts
+from planexs.encoding.constraint_encodings.AbstractConstraintEncodingRule import (
+    AbstractConstraintEncodingRule,
+)
+from planexs.encoding.constraint_encodings.constraintEncodingRegistry import (
+    constraintEncodingRegistry,
+)
 
 # The tags that the facts of a problem map to. They are names of the capability vocabulary,
 # which the layers that define a kind register (the optimizers register `space:*` and
@@ -14,8 +22,8 @@ _CATEGORICAL = "space:categorical"
 _CONDITIONAL = "space:conditional"
 _EQUALITY = "constraints:equality"
 
-#: The group of the tags that stand for a type of constraint: `constraints:linear` for the
-#: `linear` constraint, and the same for any type that a plugin registers.
+#: The group of the tag that stands for a constraint type with no registered encoding:
+#: `constraints:<type>`.
 _CONSTRAINT_GROUP = "constraints"
 
 
@@ -35,10 +43,13 @@ def needsOfFacts(
       registers needs its own tag with no change here;
     - categorical parameters need `space:categorical`;
     - conditional parameters need `space:conditional`;
-    - each type of constraint that occurs needs the tag of its name: `constraints:linear`,
-      `constraints:nonlinear`, and `constraints:<type>` for a type a plugin registers. The
-      registry of constraint encodings (roadmap task P10-05) will replace this convention
-      with what each type declares;
+    - each type of constraint that occurs needs the tags that its encoding declares
+      (`AbstractConstraintEncodingRule.optimizer_needs`, in the `constraint_encoding` kind):
+      `constraints:linear` for `linear`, `constraints:nonlinear` for `nonlinear`, and
+      whatever the rule of a plugin's type says, so that a type encoded as linear rows is
+      served by every optimizer that handles linear constraints. A type with no registered
+      encoding needs the tag of its name, `constraints:<type>`, which only a participant that
+      handles it on natural values can declare;
     - equality constraints need `constraints:equality`, on top of `constraints:linear`: an
       equality is a linear constraint, and the facts do not say whether the space also has an
       inequality, so the space is asked for the two. This can reject an optimizer that handles
@@ -76,10 +87,28 @@ def needsOfFacts(
         needs.add(_CATEGORICAL)
     if facts.has_conditional_parameters:
         needs.add(_CONDITIONAL)
-    needs.update(f"{_CONSTRAINT_GROUP}:{name}" for name in facts.constraint_types)
+    for name in facts.constraint_types:
+        needs.update(_constraintTags(name))
     if facts.has_equality_constraints:
         needs.add(_EQUALITY)
     return frozenset(needs)
+
+
+def _constraintTags(name: str) -> frozenset[str]:
+    """The capability tags that a constraint type needs an optimizer to support.
+
+    Args:
+        name: The registered name of the type, a `constraint_types` entry of the facts.
+
+    Returns:
+        The `optimizer_needs` of the encoding rule registered under the name, or
+        `constraints:<name>` if none is.
+    """
+    registry = constraintEncodingRegistry()
+    if name not in registry:
+        return frozenset({f"{_CONSTRAINT_GROUP}:{name}"})
+    rule = cast(type[AbstractConstraintEncodingRule[Any]], registry.lookup(name).builder)
+    return rule.optimizer_needs
 
 
 def _outcomeKindTag(name: str) -> str:
