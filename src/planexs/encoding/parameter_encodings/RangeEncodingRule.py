@@ -104,6 +104,7 @@ class RangeEncodingRule(AbstractParameterEncodingRule[RangeEncodingConfig]):
             log_scale=self._log_scale,
             step=self._step,
             is_int=self._is_int,
+            ordinal=self.is_discrete_ordinal,
         )
 
     def encodeValue(self, value: LevelValue) -> Tensor:

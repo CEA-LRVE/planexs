@@ -30,6 +30,9 @@ holds fixed and what it lets vary:
 Beyond the card, which a single process satisfies, `TestAnotherProcess` writes the file here
 and has a new Python process (another hash seed, none of this process's state) load it and
 make the remaining asks, as a campaign that is restarted would.
+`TestWhatTheSuggestionsDoNotDependOn` sets the global random states of `random`, numpy and
+torch differently for the reference and the replay, and repeats one replay through the
+in-memory repository.
 
 **Tolerances.** The comparison has two kinds of fields. Everything that is not the value of a
 parameter (the phase and the components that made each trial, the ids, the number of
@@ -67,22 +70,28 @@ that restores the counter removed.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import functools
 import json
 import math
 import os
+import random
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+import torch
 
 from planexs.domain.TrialState import TrialState
+from planexs.persistence.MemoryRepository import MemoryRepository
+from planexs.persistence.MemoryRepositoryConfig import MemoryRepositoryConfig
 from planexs.study.Study import Study
 
 # ---------------------------------------------------------------------------------------------
@@ -117,6 +126,11 @@ THIS_FILE = Path(__file__).resolve()
 #: interval: see the docstring of the module.
 TOLERANCE = 1e-9
 
+#: Two states of the global random generators, unlike each other and unlike the state that a
+#: process starts with.
+REFERENCE_STATE = 1001
+REPLAY_STATE = 2002
+
 #: The smallest difference that the scenarios must show when the ask counter is lost: 1e-4,
 #: five orders of magnitude above `TOLERANCE` and about 90 times under the smallest figure
 #: measured on either Python version (see the docstring of the module).
@@ -143,6 +157,23 @@ def evaluate(parameters: Mapping[str, Any]) -> dict[str, float]:
     x1, x2 = float(parameters["x1"]), float(parameters["x2"])
     value = math.sin(3.0 * x1) + math.cos(5.0 * x2) - (x1 - 0.6) ** 2 - (x2 - 0.4) ** 2
     return {"y": value}
+
+
+@contextlib.contextmanager
+def globalRandomState(seed: int) -> Iterator[None]:
+    """Seeds the global generators of `random`, numpy and torch for the duration, and puts
+    their states back after.
+    """
+    states = (random.getstate(), np.random.get_state(), torch.get_rng_state())
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    try:
+        yield
+    finally:
+        random.setstate(states[0])
+        np.random.set_state(states[1])
+        torch.set_rng_state(states[2])
 
 
 def firstModelAsk(lag: int) -> int:
@@ -540,6 +571,40 @@ class TestAnotherProcess:
         )
 
         assert deviation(uninterrupted(lag), run, saved_after) <= TOLERANCE
+
+
+class TestWhatTheSuggestionsDoNotDependOn:
+    """Two things that the comparisons above leave to chance, set on purpose: the state of the
+    global random generators, which no component reads (specification 3.7), and the medium
+    that the study is saved to (specification 5.11).
+    """
+
+    @LAGS
+    def test_the_global_random_state_changes_no_suggestion(
+        self, lag: int, tmp_path: Path
+    ) -> None:
+        saved_after, _ = savePlaces(lag)["inside the design phase"]
+
+        with globalRandomState(REFERENCE_STATE):
+            reference = Run.start(lag).runTo(ASKS)
+        with globalRandomState(REPLAY_STATE):
+            run = resumed(lag, saved_after, tmp_path / "study.json")
+
+        # From the first ask: the part before the save was made from another state too.
+        assert deviation(reference, run, 0) <= TOLERANCE
+
+    @LAGS
+    def test_a_save_to_memory_asks_what_the_uninterrupted_run_asks(self, lag: int) -> None:
+        saved_after, _ = savePlaces(lag)["inside the design phase"]
+        first = Run.start(lag).runTo(saved_after)
+        repository = MemoryRepository(MemoryRepositoryConfig())
+
+        first.study.save(repository)
+        second = Run(
+            Study.load(repository), lag, list(first.asks), copy.deepcopy(first.waiting)
+        ).runTo(ASKS)
+
+        assert deviation(uninterrupted(lag), second, saved_after) <= TOLERANCE
 
 
 class TestTheTestCanFail:

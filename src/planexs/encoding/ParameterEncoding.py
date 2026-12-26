@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-#: A `Choice` value as it appears in `Choice.values`.
+#: A value of a parameter, as the levels of a discrete one and a parameterization hold it.
 LevelValue = bool | int | float | str
 
 
@@ -18,11 +18,11 @@ class ParameterEncoding:
 
     Attributes:
         name: The parameter's name.
-        kind: `"range"` for a `Range` (one column, linear or log scaled, with an
-            optional grid), `"ordered"` for a `Choice` whose values have an
-            order (one column holding the rank of the value), `"categorical"`
-            for an unordered `Choice` (one 0/1 column for two values, a one-hot
-            block of `len(levels)` columns otherwise), and `"custom"` for a type
+        kind: `"range"` for one column that is a number on an interval, linear or
+            log scaled, with an optional grid; `"ordered"` for values that have an
+            order (one column holding the rank of the value); `"categorical"`
+            for unordered values (one 0/1 column for two values, a one-hot
+            block of `len(levels)` columns otherwise); and `"custom"` for a type
             whose encoding rule gives no such description (a plugin's, for
             example): only its columns are known.
         column: Index of this parameter's first encoded column.
@@ -34,10 +34,10 @@ class ParameterEncoding:
         step: For a range, the spacing of its grid (`1` for an `int` range
             without an explicit step), or `None` for a continuous range.
         is_int: Whether a range's values are Python `int`.
-        levels: For a choice, its values in rank order (`"ordered"`) or in the
+        levels: The values of a discrete layout, in rank order (`"ordered"`) or in the
             order given (`"categorical"`).
-        ordinal: For `"custom"`, whether the columns relax ordered discrete
-            values. Unused otherwise.
+        ordinal: Whether the columns relax ordered discrete values, as the rule of
+            the parameter says (`is_discrete_ordinal`).
     """
 
     name: str
@@ -54,11 +54,8 @@ class ParameterEncoding:
 
     @property
     def is_discrete_ordinal(self) -> bool:
-        """Whether this parameter is ordered and discrete: an ordered choice, a
-        range with a grid, or a custom encoding that says so. These are optimized
-        as continuous relaxations and then snapped (cheap: a few attribute reads,
-        snake_case).
+        """Whether this parameter is ordered and discrete (ordered levels, a range
+        with a grid, or any encoding that says so). These are optimized as continuous
+        relaxations and then snapped (cheap: an attribute read, snake_case).
         """
-        if self.kind == "custom":
-            return self.ordinal
-        return self.kind == "ordered" or (self.kind == "range" and self.step is not None)
+        return self.ordinal

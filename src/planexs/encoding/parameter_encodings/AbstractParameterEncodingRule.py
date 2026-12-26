@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Generic, Self, TypeVar
 
 import torch
@@ -42,6 +43,12 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
     An optimizer then searches the other columns once for each alternative, instead of
     treating these as continuous and rounding them.
 
+    The rule of a computed parameter (`Parameter.is_computed`) has no column: its value is
+    not read from the encoding but computed from the values of other parameters. It says
+    which (`input_names`), computes a number from them (`computeNumber`) and reads that
+    number as a value of the parameter (`readNumber`). The encoder asks it for these, and
+    not for `readValue`.
+
     What every rule guarantees, and a plugin's must too:
 
     - The layout does not change once the rule is made, and no method changes the rule or a
@@ -49,10 +56,12 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
     - It is deterministic and draws no random number.
     - Every encoded value lies in `[0, 1]`.
     - Encoding a legal value and decoding the result returns that value, and decoding any
-      point of its unit cube returns a legal value.
+      point of its unit cube returns a legal value. This is not asked of the rule of a
+      computed parameter, whose value no point of its own holds.
 
-    `n_columns` may be 0, for a parameter that is not searched (a choice of one value). The
-    encoded tensors are then empty, and decoding one returns that value.
+    `n_columns` may be 0, for a parameter that is not searched: a constant (a choice of one
+    value), whose encoded tensors are empty and decode to that value, or a computed
+    parameter.
 
     Args:
         config: The validated configuration of the rule, an instance of the schema it is
@@ -163,6 +172,49 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
             "n_categories is not 0."
         )
 
+    @property
+    def input_names(self) -> frozenset[str]:
+        """The names of the parameters that the value of a computed parameter is computed
+        from. `computeNumber` is called once all of them have a number, so every name that it
+        reads has to be listed. Empty, the default, for a value computed from nothing. Only
+        the rule of a computed parameter is asked (cheap, snake_case).
+        """
+        return frozenset()
+
+    def computeNumber(self, inputs: Mapping[str, Tensor]) -> Tensor:
+        """Computes the number that a computed parameter evaluates to.
+
+        Args:
+            inputs: Parameter name to its value as a scalar tensor, for every active
+                parameter whose value is a number or a boolean. It holds each of
+                `input_names`, and it is not to be changed. A computed parameter that was
+                computed before this one is in it with the number it gave, not the value
+                that `readNumber` made of it.
+
+        Returns:
+            A scalar tensor.
+
+        Raises:
+            NotImplementedError: unless the rule provides it.
+        """
+        raise NotImplementedError(
+            f"The encoding rule {type(self).__name__} of parameter {self.parameter.name!r} "
+            "does not compute its value: override computeNumber if the parameter's "
+            "is_computed is True."
+        )
+
+    def readNumber(self, number: float) -> LevelValue:
+        """Reads the number that `computeNumber` gave as a value of the parameter.
+
+        Args:
+            number: The computed number.
+
+        Returns:
+            The number itself, unless the rule of a parameter of another type says
+            otherwise.
+        """
+        return number
+
     def describeLayout(self, column: int) -> ParameterEncoding:
         """The layout record of the parameter, which the encoder publishes in `encodings`.
 
@@ -171,7 +223,9 @@ class AbstractParameterEncodingRule(ABC, Generic[ConfigT]):
 
         Returns:
             A record of kind `"custom"`: the name, the columns and `is_discrete_ordinal`. An
-            override keeps `column`, and `n_columns` of the rule.
+            override keeps `column`, and `n_columns` of the rule. The encoder writes the
+            record's `ordinal` from the rule's `is_discrete_ordinal`, whatever an override
+            puts there.
         """
         return ParameterEncoding(
             name=self.parameter.name,

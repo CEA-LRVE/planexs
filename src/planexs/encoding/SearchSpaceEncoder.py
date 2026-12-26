@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import torch
@@ -13,11 +14,8 @@ from torch.quasirandom import SobolEngine
 
 from planexs.core.resolveComponent import resolveComponent
 from planexs.core.RuntimeConfig import RuntimeConfig
-from planexs.domain.constraints.validateExpression import validateExpression
-from planexs.domain.parameters.Derived import Derived
 from planexs.domain.parameters.Parameter import Parameter
 from planexs.domain.SearchSpace import SearchSpace
-from planexs.encoding.compileExpression import compileExpression
 from planexs.encoding.EncoderConfig import EncoderConfig
 from planexs.encoding.parameter_encodings.AbstractParameterEncodingRule import (
     AbstractParameterEncodingRule,
@@ -40,20 +38,18 @@ class SearchSpaceEncoder:
 
     How a parameter is laid out is the business of its type: the encoder makes the
     encoding rule registered under the type's name in the `parameter_encoding` kind
-    (specification 5.5) and asks it. A plugin's type is encoded like a built-in one.
+    (specification 5.5) and asks it. The encoder names no parameter class, so a plugin's
+    type is encoded like a built-in one, and the docstring of each rule says what its
+    layout is. For the encoder, a parameter is one of three things:
 
-    - A `Range` (`RangeEncodingRule`) is one column, linear or log scaled onto `[0, 1]`.
-      An `int` range or one with a `step_size` is a grid: the encoding is a continuous
-      relaxation that `snapColumns`/`decode` round onto the grid.
-    - A `Choice` (`ChoiceEncodingRule`) with an order (`is_ordered`, or unset and ordered
-      by the rule `EncoderConfig.unset_choice_ordering`, which by default means more than
-      two numeric values) is one column holding the rank of its value, relaxed and rounded
-      like a grid.
-    - An unordered `Choice` is a 0/1 column (two values) or a one-hot block. These are
-      never relaxed: the acquisition layer enumerates them.
-    - A parameter whose rule has no column, such as a `Choice` with a single value
-      (`Fixed`), is not searched. Nor is a `Derived` parameter, which the encoder computes
-      itself until it is ported. `decode` still reports both.
+    - Searched: its rule has one column or more, and `encodings` publishes their layout.
+      A rule may say that its columns relax ordered discrete values
+      (`is_discrete_ordinal`), which `snapColumns`/`decode` round, or that they cannot be
+      relaxed (`n_categories`), in which case the acquisition layer enumerates them.
+    - Constant: its rule has no column. It is not searched, and `decode` reports its value.
+    - Computed (`Parameter.is_computed`): it has no column either. `decode` computes its
+      value from those of other parameters, as its rule says (`input_names`,
+      `computeNumber`, `readNumber`). A computed parameter may use another one.
 
     Conditional parameters (those that a value of another one switches on,
     `Parameter.activations`) are encoded as ordinary columns (the model sees the
@@ -83,10 +79,11 @@ class SearchSpaceEncoder:
             defaults of the schema.
 
     Raises:
-        ValueError: if the space has no searched parameter, an integer range
-            with no integer inside its bounds, or a `Derived` parameter of
-            type `"str"` (the custom layer can only compute numeric ones).
-        TypeError: if a parameter's type has no registered encoding rule.
+        ValueError: if the space has no searched parameter, a computed parameter uses a
+            name that is not in the space, or a rule refuses its parameter (an integer
+            range with no integer inside its bounds, a computed value of type `"str"`).
+        TypeError: if a parameter's type has no registered encoding rule, or the rule of a
+            computed parameter has columns.
         ConfigError: if torch has no floating-point type of the name the runtime gives,
             or an encoding rule has a setting without a default.
     """
@@ -108,7 +105,8 @@ class SearchSpaceEncoder:
         #: The encoding rule of each searched parameter, by name.
         self._rules: dict[str, AbstractParameterEncodingRule[Any]] = {}
         self._fixed_values: dict[str, LevelValue] = {}
-        self._derived: list[tuple[Derived, frozenset[str], Callable[..., Tensor]]] = []
+        #: The rule of each computed parameter, by name, in declaration order.
+        self._computed: dict[str, AbstractParameterEncodingRule[Any]] = {}
         #: The parameters whose values switch others on, and the names of those others.
         self._activating: list[Parameter] = []
         self._dependent_names: set[str] = set()
@@ -121,61 +119,54 @@ class SearchSpaceEncoder:
                 self._activating.append(parameter)
                 for names in activations.values():
                     self._dependent_names.update(names)
-            type_name = parameter.toDict().get("type")
-            if type_name in parameterEncodingRegistry():
-                rule = self._makeRule(str(type_name), parameter)
-                if rule.n_columns == 0:
-                    empty = torch.zeros(0, dtype=self._dtype)
-                    self._fixed_values[parameter.name] = rule.decode(empty)
-                    continue
-                encoding = rule.describeLayout(column)
-                self._rules[parameter.name] = rule
-            elif isinstance(parameter, Derived):
-                if parameter.parameter_type == "str":
-                    raise ValueError(
-                        f"Derived parameter {parameter.name!r} has parameter_type='str': "
-                        "the custom acquisition layer can only compute numeric derived "
-                        "parameters."
-                    )
-                function = compileExpression(parameter.expression, all_names)
-                referenced = validateExpression(parameter.expression)
-                self._derived.append((parameter, referenced, function))
+            rule = self._makeRule(parameter)
+            if parameter.is_computed:
+                _checkComputedRule(rule, all_names)
+                self._computed[parameter.name] = rule
                 continue
-            else:
-                raise TypeError(
-                    f"No encoding is defined for parameter kind {type(parameter).__name__!r} "
-                    f"(parameter {parameter.name!r}): no rule is registered as {type_name!r} "
-                    "in the 'parameter_encoding' kind. The module "
-                    f"{type(parameter).__module__!r}, which defines the parameter type, or "
-                    "its plugin has to register one with registerParameterEncoding."
-                )
+            if rule.n_columns == 0:
+                empty = torch.zeros(0, dtype=self._dtype)
+                self._fixed_values[parameter.name] = rule.decode(empty)
+                continue
+            # The record says what the rule says, so that the two cannot disagree.
+            encoding = replace(rule.describeLayout(column), ordinal=rule.is_discrete_ordinal)
+            self._rules[parameter.name] = rule
             self._encodings.append(encoding)
             column += encoding.n_columns
 
         self._n_columns = column
         if column == 0:
             raise ValueError(
-                "The search space has no searched parameter (every parameter is Fixed or "
-                "Derived), so there is nothing to optimize."
+                "The search space has no searched parameter (every parameter is constant "
+                "or computed), so there is nothing to optimize."
             )
         self._by_name = {encoding.name: encoding for encoding in self._encodings}
         self._range_encodings = [e for e in self._encodings if e.kind == "range"]
 
-    def _makeRule(
-        self, type_name: str, parameter: Parameter
-    ) -> AbstractParameterEncodingRule[Any]:
-        """Makes the encoding rule registered for a parameter type.
+    def _makeRule(self, parameter: Parameter) -> AbstractParameterEncodingRule[Any]:
+        """Makes the encoding rule registered for the type of a parameter.
 
         The rule's configuration is its schema's defaults: nothing sets the settings of a
         rule yet.
 
         Args:
-            type_name: The type name of the parameter, under which the rule is registered.
             parameter: The parameter to encode.
 
         Returns:
             The rule.
+
+        Raises:
+            TypeError: if no rule is registered under the parameter's type name.
         """
+        type_name = parameter.toDict().get("type")
+        if type_name not in parameterEncodingRegistry():
+            raise TypeError(
+                f"No encoding is defined for parameter kind {type(parameter).__name__!r} "
+                f"(parameter {parameter.name!r}): no rule is registered as {type_name!r} "
+                "in the 'parameter_encoding' kind. The module "
+                f"{type(parameter).__module__!r}, which defines the parameter type, or "
+                "its plugin has to register one with registerParameterEncoding."
+            )
         resolved = resolveComponent(parameterEncodingRegistry(), {"type": type_name})
         rule: AbstractParameterEncodingRule[Any] = resolved.entry.builder(
             resolved.config, parameter, self._config, self._dtype
@@ -218,15 +209,14 @@ class SearchSpaceEncoder:
 
     @property
     def range_names(self) -> list[str]:
-        """Names of the parameters whose layout is a range (the `Range`s, and any
-        type whose rule says so), in the column order `rawRangeValues` uses (cheap,
-        snake_case).
+        """Names of the parameters whose layout is a range (of any type whose rule
+        says so), in the column order `rawRangeValues` uses (cheap, snake_case).
         """
         return [encoding.name for encoding in self._range_encodings]
 
     @property
     def numeric_fixed_values(self) -> dict[str, float]:
-        """Values of the `Fixed` parameters that are numeric, for use as
+        """Values of the constant parameters that are numeric, for use as
         constants in constraint expressions (cheap, snake_case).
         """
         return {
@@ -237,7 +227,7 @@ class SearchSpaceEncoder:
 
     def getEncoding(self, name: str) -> ParameterEncoding | None:
         """Returns the encoding of the searched parameter `name`, or `None` if
-        it is not searched (unknown, `Fixed`, or `Derived`).
+        it is not searched (unknown, constant, or computed).
         """
         return self._by_name.get(name)
 
@@ -273,8 +263,8 @@ class SearchSpaceEncoder:
         """Decodes one encoded point into a parameterization Ax accepts.
 
         The point is first snapped (grid ranges and ordered choices rounded,
-        categorical blocks resolved to their largest entry). Fixed values are
-        included, derived parameters are computed, and parameters made inactive
+        categorical blocks resolved to their largest entry). Constant values are
+        included, computed parameters are computed, and parameters made inactive
         by `dependent_parameters` are left out.
 
         Args:
@@ -291,13 +281,13 @@ class SearchSpaceEncoder:
         chosen.update(self._fixed_values)
         active = self._activeNames(chosen)
 
-        derived_values = self._computeDerived({n: v for n, v in chosen.items() if n in active})
+        computed = self._computeValues({n: v for n, v in chosen.items() if n in active})
         result: dict[str, LevelValue] = {}
         for parameter in self._search_space.parameters:
             if parameter.name in chosen and parameter.name in active:
                 result[parameter.name] = chosen[parameter.name]
-            elif parameter.name in derived_values:
-                result[parameter.name] = derived_values[parameter.name]
+            elif parameter.name in computed:
+                result[parameter.name] = computed[parameter.name]
         return result
 
     def snapColumns(self, x: Tensor) -> Tensor:
@@ -494,17 +484,17 @@ class SearchSpaceEncoder:
                         changed = True
         return active
 
-    def _computeDerived(self, values: Mapping[str, LevelValue]) -> dict[str, LevelValue]:
-        """Evaluates the derived parameters from the values of the active ones.
+    def _computeValues(self, values: Mapping[str, LevelValue]) -> dict[str, LevelValue]:
+        """Computes the computed parameters from the values of the active ones.
 
-        A derived parameter may use another derived one; a derived parameter that depends on a
-        parameter absent from `values` (an inactive conditional one) is left out.
+        A computed parameter may use another computed one; one that uses a parameter absent
+        from `values` (an inactive conditional one) is left out.
 
         Args:
             values: Active parameter name to value.
 
         Returns:
-            Derived parameter name to its computed value, cast to the parameter's type.
+            Computed parameter name to its value, as its rule reads it.
         """
         environment = {
             name: torch.tensor(float(value), dtype=self._dtype)
@@ -512,37 +502,47 @@ class SearchSpaceEncoder:
             if not isinstance(value, str)
         }
         computed: dict[str, LevelValue] = {}
-        pending = list(self._derived)
+        pending = list(self._computed.items())
         progressed = True
         while pending and progressed:
             progressed = False
             for entry in list(pending):
-                derived, names, function = entry
-                if not names <= environment.keys():
+                name, rule = entry
+                if not rule.input_names <= environment.keys():
                     continue
-                number = float(function(environment))
-                environment[derived.name] = torch.tensor(number, dtype=self._dtype)
-                computed[derived.name] = _castDerived(derived.parameter_type, number)
+                number = float(rule.computeNumber(environment))
+                environment[name] = torch.tensor(number, dtype=self._dtype)
+                computed[name] = rule.readNumber(number)
                 pending.remove(entry)
                 progressed = True
         return computed
 
 
-def _castDerived(parameter_type: str, number: float) -> LevelValue:
-    """Casts a computed number to a derived parameter's declared type.
+def _checkComputedRule(rule: AbstractParameterEncodingRule[Any], all_names: list[str]) -> None:
+    """Checks that the rule of a computed parameter can be used in this search space.
 
     Args:
-        parameter_type: `"float"`, `"int"` or `"bool"`.
-        number: The computed value.
+        rule: The rule of a parameter whose `is_computed` is `True`.
+        all_names: The names of the parameters of the search space.
 
-    Returns:
-        The value as a `float`, a rounded `int`, or a `bool` (non-zero is `True`).
+    Raises:
+        TypeError: if the rule has columns: a computed parameter is not searched.
+        ValueError: if the value is computed from a name that is not a parameter.
     """
-    if parameter_type == "int":
-        return round(number)
-    if parameter_type == "bool":
-        return number != 0.0
-    return number
+    name = rule.parameter.name
+    if rule.n_columns != 0:
+        raise TypeError(
+            f"The encoding rule {type(rule).__name__} of the computed parameter {name!r} "
+            f"has {rule.n_columns} column(s): a computed parameter is not searched, so its "
+            "rule must have none."
+        )
+    unknown = rule.input_names - set(all_names)
+    if unknown:
+        raise ValueError(
+            f"Parameter {name!r} is computed from {sorted(unknown)!r}, which "
+            f"{'is' if len(unknown) == 1 else 'are'} not among the available variables "
+            f"{sorted(all_names)!r}."
+        )
 
 
 def _columnsOf(encoding: ParameterEncoding) -> slice:

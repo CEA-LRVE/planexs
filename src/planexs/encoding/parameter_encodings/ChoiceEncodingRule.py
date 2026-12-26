@@ -116,6 +116,7 @@ class ChoiceEncodingRule(AbstractParameterEncodingRule[ChoiceEncodingConfig]):
             column=column,
             n_columns=self.n_columns,
             levels=self._levels,
+            ordinal=self.is_discrete_ordinal,
         )
 
     def encodeValue(self, value: LevelValue) -> Tensor:

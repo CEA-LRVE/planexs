@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-#: The named rules that say what an unset `is_ordered` of a `Choice` means (see
+#: The named rules that say what an unset `is_ordered` of a choice means (see
 #: `EncoderConfig.unset_choice_ordering`). A rule is a name selected in the configuration, so
 #: that the choice is reachable by the caller and stored with the study (specification 3.4).
 ChoiceOrderingRule = Literal["numeric_over_two_values", "numeric", "never"]
@@ -38,7 +38,7 @@ class EncoderConfig(BaseModel):
     change under them. Build a new one to change a setting.
 
     Attributes:
-        unset_choice_ordering: What an unset `is_ordered` of a `Choice` means.
+        unset_choice_ordering: What an unset `is_ordered` of a choice means.
         max_ordinal_columns: The largest number of grid or ordered columns whose rounding
             combinations are all listed.
         grid_tolerance: The tolerance, in grid steps, when counting the grid points of a range.
@@ -51,7 +51,7 @@ class EncoderConfig(BaseModel):
     unset_choice_ordering: ChoiceOrderingRule = Field(
         default="numeric_over_two_values",
         description=(
-            "The named rule that decides whether a `Choice` whose `is_ordered` is unset "
+            "The named rule that decides whether a choice whose `is_ordered` is unset "
             "(None) is encoded as ordered (one rank column) or as categorical (a 0/1 column"
             " for two values, a one-hot block otherwise). A choice that sets `is_ordered` "
             "to True or False is never affected: the rule only fills a gap. The rules are "
